@@ -182,6 +182,8 @@ class Device:
         self.stock_package = ""
         self.motion_events = False
         self.log_lines = []
+        # How often Android has reported each app as not responding.
+        self.not_responding = {}
 
     # adb plumbing
 
@@ -330,13 +332,30 @@ class Device:
         raise Failed(f"did not find {what}. On screen: {self.texts(nodes)}")
 
     def dismiss_not_responding(self, nodes):
-        # Slow emulators show "isn't responding" for system apps. "Wait" keeps the test going.
-        for node in nodes:
-            if node.rid == "android:id/aerr_wait":
-                self.log("dismissing a 'not responding' dialog")
-                self.tap(node)
-                time.sleep(1)
-                return
+        """Answers Android's "isn't responding" dialog, which slow emulators show for system apps.
+
+        "Wait" keeps the test going. An app that is reported a third time gets "Close app",
+        the way a user would deal with it, and Android starts it again when it is needed.
+        The dialog must never be about Phone Launcher itself.
+        """
+        wait = next((n for n in nodes if n.rid == "android:id/aerr_wait"), None)
+        if wait is None:
+            return
+        title = next((n.text for n in nodes if "responding" in n.text), "An app isn't responding")
+        close = next((n for n in nodes if n.rid == "android:id/aerr_close"), None)
+        if title.startswith(LABEL):
+            self.tap(wait)
+            time.sleep(1)
+            raise Failed(f"Android showed '{title}'")
+        self.not_responding[title] = self.not_responding.get(title, 0) + 1
+        if self.not_responding[title] >= 3 and close is not None:
+            self.log(f"'{title}' for the third time, closing that app")
+            self.tap(close)
+            self.not_responding[title] = 0
+        else:
+            self.log(f"'{title}', waiting")
+            self.tap(wait)
+        time.sleep(1)
 
     def dismiss_crash_dialog(self):
         nodes = self.dump()
@@ -499,8 +518,10 @@ class Device:
                 # Android 8 and 9 have no question of their own. Their settings open instead, on a
                 # page that lists the kinds of default apps first. Where Android remembers an
                 # earlier choice, nothing opens at all and the launcher is the home app at once.
-                item = next((n for n in nodes if n.text == LABEL and n.pkg != APP_ID), None)
-                entry = next((n for n in nodes if n.text == "Home app" and n.pkg != APP_ID), None)
+                # Only the settings app counts. The Quick Settings panel shows the tile under the
+                # same name, and a tap there would switch the launcher off again.
+                item = next((n for n in nodes if n.text == LABEL and "settings" in n.pkg), None)
+                entry = next((n for n in nodes if n.text == "Home app" and "settings" in n.pkg), None)
                 target = item if item is not None else entry
                 if target is not None:
                     seen = True
@@ -538,6 +559,8 @@ class Device:
                 button = next((n for n in nodes if n.text.lower() == "keep" and n.cls.endswith("Button")), None)
                 if button is not None:
                     self.tap(button)
+                    # Time for the question to close, so that a second tap cannot land on the home screen.
+                    time.sleep(1.5)
             elif Home(nodes).valid:
                 return
             elif APP_ID not in self.default_home():
@@ -563,14 +586,38 @@ class Device:
                 self.sh("input keyevent KEYCODE_HOME")
                 time.sleep(2)
 
+    def tap_off(self, switch):
+        """Taps the switch to off and waits for the previous home app to be the default again.
+
+        A tap that gets lost on the way, under a dialog of Android for example, leaves the
+        switch on. It is repeated then, up to three taps in all, and every repeat is logged.
+        """
+        for attempt in range(1, 4):
+            self.tap(switch)
+            tapped = time.time()
+            lost = False
+            while time.time() - tapped < 25:
+                if self.default_home() == self.stock_home:
+                    return
+                nodes = self.dump()
+                self.dismiss_not_responding(nodes)
+                again = next((n for n in nodes if n.cls == "android.widget.Switch" and n.pkg == APP_ID), None)
+                if again is not None and again.checked and time.time() - tapped > 6:
+                    switch = again
+                    lost = True
+                    break
+                time.sleep(0.7)
+            if not lost:
+                raise Failed("timed out waiting for the previous home app to be the default again")
+            self.log(f"switching off, attempt {attempt} of 3: the switch is still on six seconds after the tap")
+        raise Failed("the switch stayed on after three taps")
+
     def switch_off(self):
         """Switches off through the switch screen, the way a user does."""
         switch = self.open_switch_screen()
         if not switch.checked:
             raise Failed("the switch shows off while the launcher is the home app")
-        self.tap(switch)
-        self.wait_until(lambda: self.default_home() == self.stock_home,
-                        "the previous home app to be the default again")
+        self.tap_off(switch)
 
     def force_off(self):
         """Brings the phone back to the stock home screen without relying on the launcher's own UI."""
@@ -589,10 +636,8 @@ class Device:
         # not: after a crash of the launcher it asks, with the launcher still switched on.
         switch = self.open_switch_screen()
         if switch.checked:
-            self.tap(switch)
             try:
-                self.wait_until(lambda: self.default_home() == self.stock_home,
-                                "the previous home app to be the default again")
+                self.tap_off(switch)
             except Failed as error:
                 self.log(f"switching off through the switch screen failed ({error}), forcing it")
                 self.force_off()
@@ -763,8 +808,7 @@ def step_on_keep_off(d):
         raise Failed("the switch shows off while the launcher is the home app")
     d.wait_node(lambda n: n.text.startswith("Phone Launcher is your home screen"),
                 "the status line 'Phone Launcher is your home screen'")
-    d.tap(switch)
-    d.wait_until(lambda: d.default_home() == d.stock_home, "the previous home app to be the default again")
+    d.tap_off(switch)
     if any(APP_ID in candidate for candidate in d.home_candidates()):
         raise Failed("still offered as a home app after switching off")
     d.wait_node(lambda n: n.text.startswith("Phone Launcher is off"), "the status line 'Phone Launcher is off'")
@@ -1261,8 +1305,22 @@ def step_unanswered(d):
     d.shot("notice-unanswered")
 
 
+def click_tile(d):
+    """Taps the tile with the Quick Settings panel open, as a user has it.
+
+    With the panel closed, Android 8 holds the tap back until the panel opens the next time.
+    """
+    d.sh("cmd statusbar expand-settings")
+    time.sleep(2)
+    out = d.sh(f"cmd statusbar click-tile {TILE}").strip()
+    if out:
+        d.log(f"click-tile: {out}")
+
+
 def step_tile(d):
-    d.sh(f"cmd statusbar add-tile {TILE}")
+    out = d.sh(f"cmd statusbar add-tile {TILE}").strip()
+    if out:
+        d.log(f"add-tile: {out}")
     time.sleep(4)
     if d.api < 29:
         # Android 8 remembers the home app that was chosen earlier and would switch on without
@@ -1274,11 +1332,12 @@ def step_tile(d):
     # Off: a tap on the tile opens the switch screen, which starts switching on by itself.
     problem = ""
     for attempt in range(1, 4):
-        d.sh(f"cmd statusbar click-tile {TILE}")
+        click_tile(d)
         problem = d.answer_as_home()
         if not problem:
             break
         d.log(f"switching on with the tile, attempt {attempt} of 3: {problem}")
+        d.sh("cmd statusbar collapse")
     if problem:
         raise Failed(f"the Quick Settings tile did not switch the launcher on. The last attempt: {problem}")
     d.wait_for_new_home()
@@ -1288,9 +1347,12 @@ def step_tile(d):
     d.go_home()
 
     # On: a tap on the tile switches off.
-    d.sh(f"cmd statusbar click-tile {TILE}")
-    d.wait_until(lambda: d.default_home() == d.stock_home,
-                 "the Quick Settings tile to switch the launcher off", timeout=30)
+    click_tile(d)
+    try:
+        d.wait_until(lambda: d.default_home() == d.stock_home,
+                     "the Quick Settings tile to switch the launcher off", timeout=30)
+    finally:
+        d.sh("cmd statusbar collapse")
     d.wait_until(lambda: d.stock_package in d.resumed(), "the previous home screen to come to the front")
     if any(APP_ID in candidate for candidate in d.home_candidates()):
         raise Failed("still offered as a home app after the tile switched the launcher off")
