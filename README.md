@@ -159,7 +159,7 @@ The other nine are about the home screen: the app list with search and the home 
 
 GitHub Actions runs the test on every push, on Google's emulator images (`google_apis`, x86_64, Pixel 6 profile): with the debug build on Android 8.0, 10, 13, 14 and 16, and with the release build on Android 14. That release build is signed in its job with a key that is created there and thrown away, and the key takes the same path through base64 as the real one. The screenshots and the device log of every job are attached to the workflow run as artifacts (`smoke-api26` to `smoke-api36` and `smoke-release`).
 
-Results of 07.12.2026 for commit `ec0e133` (workflow run 47804312440):
+Results of 07.12.2026 for commit `ec0e133` (workflow run 47804312440). Every later commit has its own run on the Actions page of the repository.
 
 | Emulator | Build | Passed | Skipped | Failed |
 |---|---|---|---|---|
