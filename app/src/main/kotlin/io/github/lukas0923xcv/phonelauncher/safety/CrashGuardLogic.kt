@@ -3,8 +3,14 @@ package io.github.lukas0923xcv.phonelauncher.safety
 /** The counting rules of the crash guard, free of Android classes so they can be unit tested. */
 object CrashGuardLogic {
 
-    /** This many crashes inside [WINDOW_MS] switch the launcher off. */
-    const val MAX_CRASHES = 3
+    /**
+     * This many crashes inside [WINDOW_MS] switch the launcher off.
+     *
+     * Two, because Android steps in after the first one: it forgets that the
+     * crashed launcher was the chosen home app and asks again which one to
+     * use. A launcher that crashes on every start never gets a third try.
+     */
+    const val MAX_CRASHES = 2
     const val WINDOW_MS = 5 * 60_000L
 
     /** This many starts in a row that never got a first frame on screen switch the launcher off. */

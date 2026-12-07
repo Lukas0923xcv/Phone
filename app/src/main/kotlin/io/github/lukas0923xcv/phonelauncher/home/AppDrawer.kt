@@ -248,7 +248,16 @@ class AppDrawer(context: Context) : LinearLayout(context) {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val view = convertView as? IconView ?: IconView(context)
             val entry = items[position]
-            view.layoutParams = AbsListView.LayoutParams(AbsListView.LayoutParams.MATCH_PARENT, rowHeight)
+            // A view that comes back keeps its layout parameters. The grid marks them on the view
+            // it measures first, and a fresh object would lose that mark: the first app of the
+            // list would then never be attached to the window and would not react to touches.
+            val params = view.layoutParams
+            if (params == null) {
+                view.layoutParams = AbsListView.LayoutParams(AbsListView.LayoutParams.MATCH_PARENT, rowHeight)
+            } else if (params.height != rowHeight) {
+                params.height = rowHeight
+                view.layoutParams = params
+            }
             view.style = style
             view.item = entry
             view.label = entry.label

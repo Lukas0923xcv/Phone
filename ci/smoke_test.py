@@ -20,8 +20,11 @@ import time
 import traceback
 import xml.etree.ElementTree as ET
 
-APP_ID = "io.github.lukas0923xcv.phonelauncher.debug"
 NAMESPACE = "io.github.lukas0923xcv.phonelauncher"
+# The debug build unless SMOKE_APP_ID names another one. The release build has no ".debug" at the end.
+APP_ID = os.environ.get("SMOKE_APP_ID", NAMESPACE + ".debug")
+# Only the debug build can be told to fail on purpose, and only its files can be read from the shell.
+DEBUG_BUILD = APP_ID.endswith(".debug")
 SWITCH_SCREEN = f"{APP_ID}/{NAMESPACE}.safety.SwitchActivity"
 TILE = f"{APP_ID}/{NAMESPACE}.safety.SwitchTileService"
 LOCK_SERVICE = f"{APP_ID}/{NAMESPACE}.home.LockService"
@@ -30,6 +33,10 @@ LABEL = "Phone Launcher"
 # The grid of a fresh install.
 COLUMNS = 4
 ROWS = 6
+
+# While something is dragged, the pages give up a strip of this height at the top for the bar
+# that removes an item. The same number as DRAG_STRIP_DP in HomeActivity.
+DRAG_STRIP_DP = 60
 
 ON = "on"
 OFF = "off"
@@ -109,7 +116,7 @@ class Home:
         return next((n for n in self.page_icons() if n.desc == name), None)
 
     def widgets(self):
-        return [n for n in self.page.children if n.cls == "android.widget.FrameLayout"]
+        return [n for n in self.page.children if n.cls == "android.appwidget.AppWidgetHostView"]
 
     def dock_icons(self):
         return sorted((n for n in self.dock.children if is_icon(n)), key=lambda n: n.box[0])
@@ -165,6 +172,8 @@ class Device:
         self.api = 0
         self.width = 1080
         self.height = 2400
+        self.density = 420
+        self.last_xml = ""
         self.stock_home = ""
         self.stock_package = ""
         self.motion_events = False
@@ -208,6 +217,7 @@ class Device:
                 except ET.ParseError:
                     root = None
                 if root is not None:
+                    self.last_xml = xml
                     nodes = []
                     for element in root.findall("node"):
                         nodes.extend(Node(element, None).walk())
@@ -254,6 +264,18 @@ class Device:
             millis = int(min(40000, max(8000, distance(start, end) * 32)))
             self.sh(f"input draganddrop {x1} {y1} {x2} {y2} {millis}", timeout=120)
         time.sleep(0.7)
+
+    def drop_point(self, home, point):
+        """Where a point of the page is on the screen while something is dragged.
+
+        The pages are drawn smaller then and rest on the dock, so that the bar at the top
+        covers none of them. A drag has to end where its target is at that moment.
+        """
+        left, top, right, bottom = home.workspace.box
+        strip = int(DRAG_STRIP_DP * self.density / 160 + 0.5)
+        scale = (bottom - top - strip) / (bottom - top)
+        middle = (left + right) / 2
+        return int(middle + (point[0] - middle) * scale), int(bottom + (point[1] - bottom) * scale)
 
     def wait_node(self, predicate, what, timeout=25):
         deadline = time.time() + timeout
@@ -347,6 +369,8 @@ class Device:
         return "Asleep" in out or "Dozing" in out
 
     def marker(self, name, present):
+        if not DEBUG_BUILD:
+            return
         if present:
             self.sh(f"run-as {APP_ID} sh -c 'mkdir -p files && touch files/{name}'")
         else:
@@ -382,12 +406,29 @@ class Device:
                 "the button 'Set as default'")
             self.tap(button)
         else:
-            item = self.wait_node(
-                lambda n: n.text == LABEL and n.pkg != APP_ID,
-                "Phone Launcher in Android's home app settings")
+            # Android 8 and 9 have no question of their own. Their settings open instead, on a
+            # page that lists the kinds of default apps first.
+            item = None
+            nodes = []
+            for _ in range(8):
+                nodes = self.dump()
+                item = next((n for n in nodes if n.text == LABEL and n.pkg != APP_ID), None)
+                if item is not None:
+                    break
+                entry = next((n for n in nodes if n.text == "Home app" and n.pkg != APP_ID), None)
+                if entry is not None:
+                    self.tap(entry)
+                time.sleep(1.5)
+            if item is None:
+                raise Failed("did not find Phone Launcher in Android's home app settings. "
+                             f"On screen: {self.texts(nodes)}")
             self.tap(item)
-            time.sleep(1)
-            self.sh("input keyevent KEYCODE_BACK")
+            time.sleep(1.5)
+            for _ in range(4):
+                if APP_ID in self.resumed():
+                    break
+                self.sh("input keyevent KEYCODE_BACK")
+                time.sleep(1.5)
         self.wait_until(lambda: APP_ID in self.default_home(), "Phone Launcher to become the home app")
         self.wait_until(lambda: APP_ID in self.resumed(), "the new home screen to come to the front")
 
@@ -411,6 +452,7 @@ class Device:
     def force_off(self):
         """Brings the phone back to the stock home screen without relying on the launcher's own UI."""
         self.marker("crash_on_start", False)
+        self.marker("crash_once", False)
         self.marker("kill_on_start", False)
         if self.stock_home and self.default_home() != self.stock_home:
             self.sh(f"cmd package set-home-activity {self.stock_home}")
@@ -420,21 +462,64 @@ class Device:
         self.dismiss_crash_dialog()
 
     def ensure_off(self):
-        if APP_ID not in self.default_home():
-            return
-        try:
-            self.switch_off()
-        except Failed as error:
-            self.log(f"switching off through the switch screen failed ({error}), forcing it")
-            self.force_off()
+        # The switch itself says whether the launcher is on. Android's default home app does
+        # not: after a crash of the launcher it asks, with the launcher still switched on.
+        switch = self.open_switch_screen()
+        if switch.checked:
+            self.tap(switch)
+            try:
+                self.wait_until(lambda: self.default_home() == self.stock_home,
+                                "the previous home app to be the default again")
+            except Failed as error:
+                self.log(f"switching off through the switch screen failed ({error}), forcing it")
+                self.force_off()
         self.sh("input keyevent KEYCODE_HOME")
         time.sleep(1.5)
 
     def ensure_on(self):
         if APP_ID not in self.default_home():
-            self.switch_on()
-            self.keep()
+            if self.open_switch_screen().checked:
+                # Switched on, but Android asks which home app to use.
+                self.choose_home("always")
+            else:
+                self.switch_on()
+                self.keep()
         self.go_home()
+
+    def answer_home_question(self, button):
+        """Picks Phone Launcher in Android's question about the home app.
+
+        Returns False when that question is not on the screen. The button is "just once"
+        or "always".
+        """
+        system = [n for n in self.dump() if n.pkg == "android"]
+        item = next((n for n in system if n.text == LABEL), None)
+        # With an earlier choice on record, the question names that app in its title
+        # and offers the buttons right away.
+        suggested = any(LABEL in n.text and n.text != LABEL for n in system)
+        if item is None and not suggested:
+            return False
+        if item is not None:
+            self.tap(item)
+            time.sleep(1.2)
+            system = [n for n in self.dump() if n.pkg == "android"]
+        choice = next((n for n in system if n.text.lower() == button and n.enabled), None)
+        if choice is not None:
+            self.tap(choice)
+            time.sleep(1.5)
+        return True
+
+    def choose_home(self, button):
+        """Presses the home button and answers Android's question with Phone Launcher."""
+        for _ in range(4):
+            self.sh("input keyevent KEYCODE_HOME")
+            time.sleep(2)
+            self.answer_home_question(button)
+            time.sleep(1.5)
+            if APP_ID in (self.default_home() if button == "always" else self.resumed()):
+                return
+        raise Failed("Android's question about the home app did not lead to Phone Launcher. "
+                     f"On screen: {self.texts(self.dump())}")
 
     def notice(self, fragment, what):
         """Opens the switch screen and waits for the notice that explains why the launcher switched itself off."""
@@ -482,7 +567,7 @@ class Device:
             raise Failed(f"found no app in the list to drag. Visible: {names}")
         source = sources[0]
         self.log(f"dragging {source.desc} from the app list at {source.center()} to {target}")
-        self.drag(source.center(), target)
+        self.drag(source.center(), self.drop_point(home, target))
         self.wait_home(
             lambda h: h if h.drawer is None and h.page_icon(source.desc) is not None else None,
             f"{source.desc} on the home screen after the drag")
@@ -622,13 +707,13 @@ def step_drag(d):
 
     # Move within the page.
     target = cell_center(home.page, 0, 3)
-    d.drag(home.page_icon(first).center(), target)
+    d.drag(home.page_icon(first).center(), d.drop_point(home, target))
     home = d.wait_home(
         lambda h: h if h.page_icon(first) is not None and h.page_icon(first).contains(target) else None,
         f"{first} in the cell it was dragged to")
 
     # One app dropped onto another makes a folder.
-    d.drag(home.page_icon(second).center(), home.page_icon(first).center())
+    d.drag(home.page_icon(second).center(), d.drop_point(home, home.page_icon(first).center()))
     home = d.wait_home(
         lambda h: h if h.page_icon("Folder") and not h.page_icon(first) and not h.page_icon(second) else None,
         "a folder in place of the two apps")
@@ -637,10 +722,11 @@ def step_drag(d):
     home = d.wait_home(lambda h: h if len(h.folder_icons()) == 2 else None, "the open folder with both apps")
     d.shot("folder-open")
 
-    # Out of the folder again. A folder with one app left turns back into that app.
+    # Out of the folder again, into the top row, which lies right below the bar that removes
+    # an item. A folder with one app left turns back into that app.
     target = cell_center(home.page, 2, 0)
     child = next(n for n in home.folder_icons() if n.desc == second)
-    d.drag(child.center(), target)
+    d.drag(child.center(), d.drop_point(home, target))
     home = d.wait_home(
         lambda h: h if h.folder is None and h.page_icon(first) and not h.page_icon("Folder")
         and h.page_icon(second) is not None and h.page_icon(second).contains(target) else None,
@@ -652,7 +738,7 @@ def step_drag(d):
         mover = dock_before[-1]
         slot = mover.center()
         target = cell_center(home.page, 3, 1)
-        d.drag(slot, target)
+        d.drag(slot, d.drop_point(home, target))
         home = d.wait_home(
             lambda h: h if len(h.dock_icons()) == len(dock_before) - 1 and h.page_icon(mover.desc) is not None
             and h.page_icon(mover.desc).contains(target) else None,
@@ -956,6 +1042,13 @@ def fail_until_off(d, marker, seconds):
         presses += 1
         time.sleep(2.5)
         d.dismiss_crash_dialog()
+        # After a crash of the launcher, Android asks which home app to use. Android 10 does
+        # that after the first crash already. Someone who picks the broken launcher there
+        # once more has to end up on the previous home screen as well.
+        if d.answer_home_question("just once"):
+            d.log("picked Phone Launcher again in Android's question about the home app")
+            time.sleep(2.5)
+            d.dismiss_crash_dialog()
     d.marker(marker, False)
     d.log(f"home button pressed {presses} times until the launcher was off")
     if d.default_home() != d.stock_home:
@@ -966,12 +1059,59 @@ def fail_until_off(d, marker, seconds):
     time.sleep(1)
 
 
+def step_single_crash(d):
+    """One crash must not switch the launcher off, and must not leave it in a state without a way on."""
+    if not DEBUG_BUILD:
+        raise Skipped("only the debug build can be made to crash on purpose")
+    before = arrangement(d.go_home())
+    d.sh("logcat -b crash -c")
+    # The marker first: Android starts a stopped home app again at once.
+    d.marker("crash_once", True)
+    d.sh(f"am force-stop {APP_ID}")
+    d.sh("input keyevent KEYCODE_HOME")
+    d.wait_until(lambda: d.own_crashes(), "the launcher to crash once", timeout=40)
+    time.sleep(4)
+    d.dismiss_crash_dialog()
+    crashes = len(d.own_crashes())
+    if crashes != 1:
+        raise Failed(f"expected one crash, the log shows {crashes}")
+    now = d.default_home()
+    d.log(f"default home after one crash: {now}")
+    if now == d.stock_home:
+        raise Failed("a single crash switched the launcher off")
+    if APP_ID not in now:
+        # Android no longer uses the crashed launcher without asking. The switch screen has
+        # to say so, and Android's question has to bring the launcher back.
+        switch = d.open_switch_screen()
+        d.shot("switch-screen-after-one-crash")
+        if not switch.checked:
+            raise Failed("the switch shows off after a single crash")
+        d.wait_node(lambda n: n.text.startswith("Phone Launcher is switched on. Android will ask"),
+                    "the status line that says Android will ask")
+        d.wait_node(lambda n: n.text.startswith("Phone Launcher crashed on"), "the notice about the crash")
+        d.sh("input keyevent KEYCODE_HOME")
+        time.sleep(2)
+        d.shot("android-asks-after-one-crash")
+        d.choose_home("always")
+    after = arrangement(d.go_home())
+    d.shot("home-after-one-crash")
+    if after != before:
+        raise Failed(f"the arrangement changed over a crash: {after} instead of {before}")
+    switch = d.open_switch_screen()
+    if not switch.checked:
+        raise Failed("the switch shows off although Phone Launcher is the home app again")
+    d.wait_node(lambda n: n.text.startswith("Phone Launcher is your home screen"),
+                "the status line 'Phone Launcher is your home screen'")
+
+
 def step_crash_guard(d):
+    if not DEBUG_BUILD:
+        raise Skipped("only the debug build can be made to crash on purpose")
     d.switch_on()
     d.keep()
     fail_until_off(d, "crash_on_start", 120)
     d.shot("stock-home-after-crashes")
-    d.notice("crashed 3 times", "the notice about three crashes")
+    d.notice("crashed 2 times", "the notice about two crashes")
     d.shot("notice-crashes")
     d.tap(d.wait_node(lambda n: n.text.lower() == "show crash details", "the button 'Show crash details'"))
     d.wait_node(lambda n: "crash requested by the test marker file" in n.text, "the stack trace of the crash")
@@ -980,6 +1120,8 @@ def step_crash_guard(d):
 
 
 def step_startup_guard(d):
+    if not DEBUG_BUILD:
+        raise Skipped("only the debug build can be made to fail its start on purpose")
     d.switch_on()
     d.keep()
     fail_until_off(d, "kill_on_start", 120)
@@ -1037,7 +1179,11 @@ def main():
     size = re.search(r"(\d+)x(\d+)", d.sh("wm size"))
     if size:
         d.width, d.height = int(size.group(1)), int(size.group(2))
-    d.log(f"Android API {d.api}, screen {d.width}x{d.height}")
+    # An override comes last in the output and is the density in use.
+    densities = re.findall(r"density: (\d+)", d.sh("wm density"))
+    if densities:
+        d.density = int(densities[-1])
+    d.log(f"Android API {d.api}, screen {d.width}x{d.height} at {d.density} dpi, testing {APP_ID}")
     d.sh("logcat -G 16M")
     d.sh("input keyevent KEYCODE_WAKEUP")
     d.sh("wm dismiss-keyguard")
@@ -1050,9 +1196,10 @@ def main():
     def remember_arrangement():
         kept.append(arrangement(d.go_home()))
         d.log(f"arrangement before the safety steps: {kept[0]}")
-        layout = d.sh(f"run-as {APP_ID} cat files/layout/layout.json")
-        with open(os.path.join(out_dir, "layout.json"), "w") as handle:
-            handle.write(layout)
+        if DEBUG_BUILD:
+            layout = d.sh(f"run-as {APP_ID} cat files/layout/layout.json")
+            with open(os.path.join(out_dir, "layout.json"), "w") as handle:
+                handle.write(layout)
 
     steps = [
         ("Installing changes nothing", lambda: step_install(d, apk), None),
@@ -1066,8 +1213,9 @@ def main():
         ("Arrangement survives a restart and an update", lambda: step_restart_and_update(d, apk), ON),
         ("Double tap switches the display off", lambda: step_lock(d), ON),
         ("Arrangement is on record", remember_arrangement, ON),
+        ("One crash: Android asks, the launcher stays on", lambda: step_single_crash(d), ON),
         ("'Switch back' in the question", lambda: step_switch_back_button(d), OFF),
-        ("Three crashes switch the launcher off", lambda: step_crash_guard(d), OFF),
+        ("Two crashes switch the launcher off", lambda: step_crash_guard(d), OFF),
         ("Three starts without a frame switch the launcher off", lambda: step_startup_guard(d), OFF),
         ("No answer to the question switches back", lambda: step_unanswered(d), OFF),
         ("Quick Settings tile switches off", lambda: step_tile(d), OFF),
@@ -1095,6 +1243,9 @@ def main():
             try:
                 d.shot(f"FAIL-step{index + 1}")
                 d.log("on screen: " + d.texts(d.dump()))
+                # The whole screen as Android describes it, for a closer look afterwards.
+                with open(os.path.join(out_dir, f"FAIL-step{index + 1}.xml"), "w", encoding="utf-8") as handle:
+                    handle.write(d.last_xml)
                 d.log("resumed: " + d.resumed() + ", default home: " + d.default_home())
                 for crash in d.own_crashes()[:2]:
                     d.log("crash in the log:\n" + crash)
@@ -1104,6 +1255,7 @@ def main():
                 break
             # Back to a known state: whatever is open goes away, failure markers too.
             d.marker("crash_on_start", False)
+            d.marker("crash_once", False)
             d.marker("kill_on_start", False)
             d.sh("input keyevent KEYCODE_WAKEUP")
             d.sh("wm dismiss-keyguard")

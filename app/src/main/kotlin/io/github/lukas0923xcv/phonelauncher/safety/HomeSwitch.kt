@@ -42,18 +42,44 @@ object HomeSwitch {
         context.packageManager.setComponentEnabledSetting(alias(context), state, PackageManager.DONT_KILL_APP)
     }
 
-    fun isDefaultHome(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= 29) {
-            val roles = context.getSystemService(RoleManager::class.java)
-            if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME)) {
-                return roles.isRoleHeld(RoleManager.ROLE_HOME)
-            }
-        }
-        val resolved = context.packageManager.resolveActivity(homeIntent(), PackageManager.MATCH_DEFAULT_ONLY)
-        return resolved?.activityInfo?.packageName == context.packageName
+    /** What Android does when the home button is pressed. */
+    enum class HomeState {
+        /** It opens this launcher. */
+        THIS_LAUNCHER,
+
+        /** It asks which home app to use. */
+        ASKS,
+
+        /** It opens another home app. */
+        OTHER_APP,
     }
 
-    fun isOn(context: Context): Boolean = isAliasEnabled(context) && isDefaultHome(context)
+    /**
+     * Where the home button leads right now.
+     *
+     * The home role of Android 10 and newer is left out of this on purpose.
+     * After a launcher has crashed, Android forgets that it was the chosen
+     * home app and asks again, while the role still names it.
+     */
+    fun homeState(context: Context): HomeState {
+        val pm = context.packageManager
+        val resolved = pm.resolveActivity(homeIntent(), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
+            ?: return HomeState.ASKS
+        if (resolved.packageName == context.packageName) return HomeState.THIS_LAUNCHER
+        // Android's question is a screen of the system and no home app itself. The same goes
+        // for the placeholder that the settings app shows until the phone is unlocked.
+        val isHomeApp = otherHomeApps(context).any { it.activityInfo?.packageName == resolved.packageName }
+        return if (isHomeApp) HomeState.OTHER_APP else HomeState.ASKS
+    }
+
+    fun isDefaultHome(context: Context): Boolean = homeState(context) == HomeState.THIS_LAUNCHER
+
+    /**
+     * On means that Android offers this launcher as a home app and has not
+     * been told to use another one. It stays on while Android asks.
+     */
+    fun isOn(context: Context): Boolean =
+        isAliasEnabled(context) && homeState(context) != HomeState.OTHER_APP
 
     /** The intent for Android's "set as default home app" question, where the system has one (Android 10 and newer). */
     fun roleRequestIntent(context: Context): Intent? {

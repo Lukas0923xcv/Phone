@@ -83,7 +83,7 @@ class SwitchActivity : Activity() {
         if (awaitingHomeSettings) {
             awaitingHomeSettings = false
             // Back from Android's settings. Without this launcher chosen there, the off state is restored.
-            if (HomeSwitch.isOn(this)) onSwitchedOn() else abandonSwitchOn()
+            if (HomeSwitch.isDefaultHome(this)) onSwitchedOn() else abandonSwitchOn()
             return
         }
         refresh()
@@ -132,12 +132,24 @@ class SwitchActivity : Activity() {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_ROLE) return
-        // The answer can arrive long after the question. Android 16 shows the new home screen
-        // itself, and this screen only hears about it when the user comes back to it. By then
-        // the launcher may be off again, while Android still names it as the home app for a
-        // moment. So the switch's own state decides here, not Android's answer alone.
-        if (HomeSwitch.isOn(this)) {
+        if (HomeSwitch.isDefaultHome(this)) {
             onSwitchedOn()
+            return
+        }
+        if (resultCode == RESULT_OK) {
+            // Android said yes, but the home button does not lead here. Either the answer is an
+            // old one (Android 16 shows the new home screen itself, and this screen only hears
+            // about it when the user comes back to it, by which time the launcher may be off
+            // again), or Android skipped its question because it still lists this launcher from
+            // before. One more look after a moment, then the state as it is stands.
+            handler.postDelayed({
+                if (HomeSwitch.isDefaultHome(this)) {
+                    onSwitchedOn()
+                } else {
+                    switchingOn = false
+                    refresh()
+                }
+            }, ROLE_SETTLE_MS)
             return
         }
         // Android answers at once, without showing its question, after the
@@ -202,41 +214,60 @@ class SwitchActivity : Activity() {
     // Screen
 
     private fun refresh() {
-        val on = HomeSwitch.isOn(this)
-        // The home app was changed in Android's settings while this launcher was on. Off then
-        // means fully off. Older versions have no reliable way to tell, so they are left alone.
-        if (!on && !switchingOn && Build.VERSION.SDK_INT >= 29 && HomeSwitch.isAliasEnabled(this)) {
+        var enabled = HomeSwitch.isAliasEnabled(this)
+        val home = HomeSwitch.homeState(this)
+        // Another home app was chosen while this launcher was on, in Android's settings or in
+        // its question. Off then means fully off, so that Android stops offering this one.
+        if (enabled && !switchingOn && home == HomeSwitch.HomeState.OTHER_APP) {
             HomeSwitch.setAliasEnabled(this, false)
             state.pendingConfirmation = false
+            HomeSwitch.refreshTile(this)
+            enabled = false
         }
         refreshing = true
-        switchView.isChecked = on
+        switchView.isChecked = enabled
         refreshing = false
 
-        statusView.text = if (on) {
-            getString(R.string.switch_status_on)
-        } else {
-            val label = HomeSwitch.currentHomeLabel(this)
-            if (label != null) getString(R.string.switch_status_off, label) else getString(R.string.switch_status_off_unknown)
+        val asks = enabled && home == HomeSwitch.HomeState.ASKS
+        statusView.text = when {
+            enabled && home == HomeSwitch.HomeState.THIS_LAUNCHER -> getString(R.string.switch_status_on)
+            // Switched on, but Android wants an answer first: after a crash of the launcher,
+            // or after another home app was installed.
+            asks && !switchingOn -> getString(R.string.switch_status_asks)
+            else -> {
+                val label = HomeSwitch.currentHomeLabel(this)
+                if (label != null) getString(R.string.switch_status_off, label) else getString(R.string.switch_status_off_unknown)
+            }
         }
 
         val reason = state.autoOffReason
-        if (reason == null || on) {
+        val notice = when {
+            !enabled && reason != null -> {
+                val time = formatTime(state.autoOffAt)
+                when (reason) {
+                    SafetyState.REASON_CRASHES ->
+                        getString(R.string.auto_off_crashes, time, CrashGuardLogic.MAX_CRASHES)
+                    SafetyState.REASON_STARTUP ->
+                        getString(R.string.auto_off_startup, time, CrashGuardLogic.MAX_STARTS_WITHOUT_FRAME)
+                    else ->
+                        getString(R.string.auto_off_not_confirmed, time, KeepOrRevert.SECONDS)
+                }
+            }
+            asks && !switchingOn && state.lastCrashAt > state.switchedOnAt ->
+                getString(R.string.crash_then_asks, formatTime(state.lastCrashAt))
+            else -> null
+        }
+        if (notice == null) {
             noticeCard.visibility = View.GONE
         } else {
-            val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(state.autoOffAt))
-            noticeText.text = when (reason) {
-                SafetyState.REASON_CRASHES ->
-                    getString(R.string.auto_off_crashes, time, CrashGuardLogic.MAX_CRASHES)
-                SafetyState.REASON_STARTUP ->
-                    getString(R.string.auto_off_startup, time, CrashGuardLogic.MAX_STARTS_WITHOUT_FRAME)
-                else ->
-                    getString(R.string.auto_off_not_confirmed, time, KeepOrRevert.SECONDS)
-            }
+            noticeText.text = notice
             detailsButton.visibility = if (state.lastCrashTrace != null) View.VISIBLE else View.GONE
             noticeCard.visibility = View.VISIBLE
         }
     }
+
+    private fun formatTime(millis: Long): String =
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
 
     private fun buildContent(): View {
         val pad = dp(24)
@@ -401,5 +432,6 @@ class SwitchActivity : Activity() {
         private const val STATE_SWITCHING_ON = "switching_on"
         private const val REQUEST_ROLE = 1
         private const val INSTANT_ANSWER_MS = 700L
+        private const val ROLE_SETTLE_MS = 700L
     }
 }

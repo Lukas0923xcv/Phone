@@ -46,6 +46,9 @@ class DropBar(context: Context) : TextView(context) {
         visibility = GONE
     }
 
-    /** The whole strip above the bar's lower edge counts, so the target is easy to hit. */
-    fun isOver(y: Float): Boolean = visibility == VISIBLE && y < bottom + dp(16)
+    /**
+     * The whole strip above the bar's lower edge counts, so the target is easy
+     * to hit. The pages are drawn smaller during a drag and start below it.
+     */
+    fun isOver(y: Float): Boolean = visibility == VISIBLE && y < bottom + dp(4)
 }

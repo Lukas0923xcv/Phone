@@ -16,6 +16,8 @@ val commitCount: Int = runCatching {
 // CI writes this file from the KEYSTORE_BASE64 secret. Without it the release
 // build stays unsigned and is not published.
 val releaseKeystore = rootProject.file("release.jks")
+// Trimmed, so that a secret pasted with a line break at its end still opens the keystore.
+val releaseKeystorePassword: String? = System.getenv("KEYSTORE_PASSWORD")?.trim()
 
 android {
     namespace = "io.github.lukas0923xcv.phonelauncher"
@@ -33,9 +35,9 @@ android {
         if (releaseKeystore.exists()) {
             create("release") {
                 storeFile = releaseKeystore
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                storePassword = releaseKeystorePassword
                 keyAlias = "phonelauncher"
-                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+                keyPassword = releaseKeystorePassword
             }
         }
     }

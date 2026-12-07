@@ -136,8 +136,74 @@ jobs:
         run: |
           ARCHIVE="smoke-api${{ matrix.api-level }}.tar.gz"
           tar czf "$ARCHIVE" smoke-out || exit 0
+          # Several jobs get here at the same time. Whichever comes first creates the release.
           gh release view ci-smoke --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
             gh release create ci-smoke --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
               --title "Emulator test output" \
-              --notes "Screenshots and logs of the latest emulator test runs. Not an app release."
+              --notes "Screenshots and logs of the latest emulator test runs. Not an app release." || true
           gh release upload ci-smoke "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+
+  # The debug build is what the emulator jobs above test. This job signs the release build the
+  # way the real one is signed, with a key that is made here and thrown away, and runs the same
+  # test against it.
+  release-check:
+    name: Release build with a throwaway key (Android API 34)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SMOKE_APP_ID: io.github.lukas0923xcv.phonelauncher
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build and sign the release APK with a throwaway key
+        env:
+          KEYSTORE_PASSWORD: throwaway-check-only
+        run: |
+          keytool -genkeypair -keystore throwaway.jks -storetype PKCS12 -alias phonelauncher \
+            -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Phone Launcher" -storepass "$KEYSTORE_PASSWORD"
+          # The same trip the real key takes through the KEYSTORE_BASE64 secret.
+          KEYSTORE_BASE64=$(base64 -w0 throwaway.jks)
+          echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+          ./gradlew --no-daemon --stacktrace assembleRelease
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+
+      - name: Run the smoke test against the release APK
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 ci/smoke_test.py app/build/outputs/apk/release/app-release.apk smoke-out
+
+      - name: Publish screenshots and logs
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tar czf smoke-release.tar.gz smoke-out || exit 0
+          gh release view ci-smoke --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
+            gh release create ci-smoke --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "Emulator test output" \
+              --notes "Screenshots and logs of the latest emulator test runs. Not an app release." || true
+          gh release upload ci-smoke smoke-release.tar.gz --repo "$GITHUB_REPOSITORY" --clobber

@@ -2,6 +2,7 @@ package io.github.lukas0923xcv.phonelauncher.home
 
 import android.content.ClipData
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.Rect
@@ -87,6 +88,8 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
     private val moveSlop = layer.dp(14)
     private val edgeWidth = layer.dp(28)
     private val rect = Rect()
+    private val point = FloatArray(2)
+    private val inverse = Matrix()
     private val flip = Runnable { flipPage() }
 
     /** Starts dragging. Returns false when Android refuses, in which case nothing has changed. */
@@ -198,7 +201,13 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
             return cellTarget(current, Container.DOCK, 0, hotseat, x - hotseat.left, y - hotseat.top)
         }
         val page = workspace.currentPageView() ?: return Target.None
-        return cellTarget(current, Container.DESKTOP, workspace.currentPage, page, x - workspace.left, y - workspace.top)
+        // The pages are drawn smaller while something is dragged, so the point is taken back
+        // through that scaling before the grid is asked which cell it is in.
+        point[0] = x - workspace.left
+        point[1] = y - workspace.top
+        val matrix = workspace.matrix
+        if (!matrix.isIdentity && matrix.invert(inverse)) inverse.mapPoints(point)
+        return cellTarget(current, Container.DESKTOP, workspace.currentPage, page, point[0], point[1])
     }
 
     private fun cellTarget(

@@ -264,6 +264,10 @@ class HomeActivity :
         if (File(filesDir, "crash_on_start").exists()) {
             throw IllegalStateException("crash requested by the test marker file")
         }
+        // This marker is used up by the crash it causes, for the case of a single crash.
+        if (File(filesDir, "crash_once").delete()) {
+            throw IllegalStateException("single crash requested by the test marker file")
+        }
         if (File(filesDir, "kill_on_start").exists()) Process.killProcess(Process.myPid())
     }
 
@@ -648,9 +652,28 @@ class HomeActivity :
         folderPopup.close()
         if (drawer.isOpen) drawer.close(animate = false)
         hint.visibility = View.GONE
+        shrinkPages(true)
+    }
+
+    /**
+     * While something is dragged, the pages are drawn a little smaller and
+     * rest on the dock. That frees the strip at the top for the bar that
+     * removes an item, which would otherwise lie over the first row of icons.
+     */
+    private fun shrinkPages(shrink: Boolean) {
+        val height = workspace.height
+        val scale = if (shrink && height > 0) {
+            ((height - dp(DRAG_STRIP_DP)).toFloat() / height).coerceIn(0.5f, 1f)
+        } else {
+            1f
+        }
+        workspace.pivotX = workspace.width / 2f
+        workspace.pivotY = height.toFloat()
+        workspace.animate().scaleX(scale).scaleY(scale).setDuration(140).start()
     }
 
     override fun onDragFinished(changed: Boolean, moved: Boolean) {
+        shrinkPages(false)
         if (changed) {
             commit()
         } else if (moved || rebindAfterDrag) {
@@ -1060,5 +1083,8 @@ class HomeActivity :
     private companion object {
         const val REQUEST_PICK_WIDGET = 101
         const val MAX_SHORTCUTS = 4
+
+        /** The height the pages give up during a drag: the bar at the top with the space around it. */
+        const val DRAG_STRIP_DP = 60
     }
 }

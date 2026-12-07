@@ -11,21 +11,31 @@ class CrashGuardLogicTest {
     private val now = 1_000_000_000L
 
     @Test
-    fun `three crashes inside five minutes switch off`() {
-        var times = emptyList<Long>()
-        times = CrashGuardLogic.recordCrash(times, now)
+    fun `one crash alone does not switch off`() {
+        val times = CrashGuardLogic.recordCrash(emptyList(), now)
         assertFalse(CrashGuardLogic.shouldSwitchOff(times, now))
-        times = CrashGuardLogic.recordCrash(times, now + minute)
-        assertFalse(CrashGuardLogic.shouldSwitchOff(times, now + minute))
-        times = CrashGuardLogic.recordCrash(times, now + 2 * minute)
-        assertTrue(CrashGuardLogic.shouldSwitchOff(times, now + 2 * minute))
+    }
+
+    @Test
+    fun `two crashes inside five minutes switch off`() {
+        var times = CrashGuardLogic.recordCrash(emptyList(), now)
+        times = CrashGuardLogic.recordCrash(times, now + 4 * minute)
+        assertTrue(CrashGuardLogic.shouldSwitchOff(times, now + 4 * minute))
+    }
+
+    @Test
+    fun `a crash right after the first one switches off`() {
+        // Android starts a crashed home screen again at once, so the second crash can follow within a fraction of a second.
+        var times = CrashGuardLogic.recordCrash(emptyList(), now)
+        times = CrashGuardLogic.recordCrash(times, now + 150)
+        assertTrue(CrashGuardLogic.shouldSwitchOff(times, now + 150))
     }
 
     @Test
     fun `crashes spread over a longer time do not switch off`() {
         var times = emptyList<Long>()
         for (i in 0 until 10) {
-            val at = now + i * 3 * minute
+            val at = now + i * 6 * minute
             times = CrashGuardLogic.recordCrash(times, at)
             assertFalse("crash $i", CrashGuardLogic.shouldSwitchOff(times, at))
         }
@@ -48,11 +58,11 @@ class CrashGuardLogicTest {
     }
 
     @Test
-    fun `three bad process exits after switching on switch off`() {
+    fun `two bad process exits after switching on switch off`() {
         val switchedOn = now
-        val exits = listOf(now + 1000, now + 2000, now + 3000)
+        val exits = listOf(now + 1000, now + 2000)
         assertTrue(CrashGuardLogic.tooManyBadExits(exits, switchedOn, now + 4000))
-        assertFalse(CrashGuardLogic.tooManyBadExits(exits.take(2), switchedOn, now + 4000))
+        assertFalse(CrashGuardLogic.tooManyBadExits(exits.take(1), switchedOn, now + 4000))
     }
 
     @Test
