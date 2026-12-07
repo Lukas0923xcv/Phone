@@ -17,7 +17,7 @@ On a Samsung phone, Auto Blocker can refuse the installation. If it does, turn i
 ## Switch it on
 
 1. Open Phone Launcher and turn on "Use Phone Launcher as home screen".
-2. Android asks which app should be the home app. Choose Phone Launcher and confirm with Set as default. On Android 8 and 9, the page Default apps of Android's settings opens instead. Tap Home app there, choose Phone Launcher and go back.
+2. Android asks which app should be the home app. Choose Phone Launcher and confirm with Set as default. On Android 8 and 9, the page Default apps of Android's settings opens instead. Tap Home app there, choose Phone Launcher and go back. Android 8 remembers this choice: switched off and on again, Phone Launcher is the home screen at once, without the settings page.
 3. The new home screen appears with the question "Keep Phone Launcher?". Tap Keep within 30 seconds. With Switch back, or without an answer, the previous home screen returns.
 
 Switching on changes one Android setting: which app opens when you press the home button. Your apps, your files and the previous home screen with its layout stay as they are.
@@ -54,7 +54,7 @@ The entry that makes an app a home screen (`MAIN` with category `HOME`) sits on 
 
 - Swipe up for the list of all apps. The field at the top searches it.
 - Touch and hold an app in the list and drag it onto the home screen. Lifting the finger without dragging opens a menu with the app's shortcuts, Add to home screen, App info and Hide from app list.
-- Touch and hold an icon on the home screen and drag it to move it. Held at the left or right edge, it moves to the next page. There can be up to 12 pages.
+- Touch and hold an icon on the home screen and drag it to move it. Held at the left or right edge, it moves to the next page, and past the last page a new one opens, up to 12 pages. Beyond 12, pages exist only while icons need the room: when every page is full and another app is added, or after a change to a smaller grid.
 - Drop an icon on another icon to make a folder. Tap the folder to open it and tap its name to rename it. A folder with one app left turns back into that app.
 - Drop an icon on the bar at the top to take it off the home screen. An Undo button stays for seven seconds. Removing an icon never uninstalls the app.
 - Touch and hold an empty spot for Widgets, Wallpaper, Launcher settings and the switch.
@@ -100,6 +100,8 @@ What the launcher stores is its own arrangement (`layout.json`) and its settings
 - A file that cannot be read is set aside and the backup is loaded. Nothing is overwritten with an empty home screen.
 - Before a change of the grid size or a loaded arrangement replaces the current one, the current arrangement is set aside. The newest five are kept, and "Bring back an earlier arrangement" restores one.
 - "Save the arrangement to a file" writes a copy to a place you choose.
+
+The arrangement and the settings are open to Android's own backup of app data (`android:allowBackup`), so they are part of the phone's backup when that is switched on in Android's settings. What the safety net remembers about crashes stays out of it (`app/src/main/res/xml/data_extraction_rules.xml`).
 
 Uninstalling Phone Launcher deletes its own arrangement and settings, as with every app, and nothing else. Save the arrangement to a file first if you want it back later. After loading it on a fresh install, widgets need one tap each to be set up again.
 
