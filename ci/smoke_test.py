@@ -14,6 +14,7 @@ leaves screenshots in the output directory. Exit code 0 means no step failed.
 import math
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -165,6 +166,44 @@ def bar_problems(home, height, density, three_buttons):
     return problems
 
 
+def pixel(screen, x, y):
+    """Red, green and blue of one point of a screen as Device.pixels returns it."""
+    width, _, data = screen
+    start = (y * width + x) * 4
+    return tuple(data[start:start + 3])
+
+
+def contrast(screen, rows):
+    """How far the darkest and the brightest point in the top rows of the screen are apart, 0 to 255."""
+    width, _, data = screen
+    low, high = 255, 0
+    for y in range(0, rows, 2):
+        start = y * width * 4
+        for x in range(0, width * 4, 8):
+            light = (data[start + x] * 299 + data[start + x + 1] * 587 + data[start + x + 2] * 114) // 1000
+            low, high = min(low, light), max(high, light)
+    return max(high - low, 0)
+
+
+def shows_through(screen, home):
+    """The dock icons that can be made out through the open app list, by name.
+
+    The list has one plain colour. Where a dock icon lies underneath and no app of the list
+    lies on top, the screen has to show exactly that colour, which is read at the left edge.
+    """
+    apps = home.drawer_icons()
+    seen = []
+    for icon in home.dock_icons():
+        x, y = icon.center()
+        reach = icon.width() // 8
+        points = [(x, y), (x - reach, y), (x + reach, y), (x, y - reach), (x, y + reach)]
+        if any(app.contains(point) for app in apps for point in points):
+            continue
+        if any(pixel(screen, px, py) != pixel(screen, 4, py) for px, py in points):
+            seen.append(icon.desc)
+    return seen
+
+
 def cell_center(page, col, row, columns=COLUMNS, rows=ROWS):
     left, top, right, bottom = page.box
     return (int(left + (col + 0.5) * (right - left) / columns), int(top + (row + 0.5) * (bottom - top) / rows))
@@ -233,6 +272,18 @@ class Device:
         with open(path, "wb") as handle:
             handle.write(data)
         self.log(f"screenshot {os.path.basename(path)}")
+
+    def pixels(self):
+        """The screen as (width, height, RGBA bytes), or None when Android answers in another form."""
+        data = self.adb("exec-out", "screencap", timeout=60)
+        if len(data) < 16:
+            return None
+        width, height, kind = struct.unpack("<III", data[:12])
+        # Twelve bytes come before the picture, sixteen from Android 9 on.
+        header = len(data) - width * height * 4
+        if kind != 1 or header not in (12, 16):
+            return None
+        return width, height, data[header:]
 
     # what is on the screen
 
@@ -867,6 +918,21 @@ def step_app_list(d):
     problems = bar_problems(home, d.height, d.density, three_buttons=mode == "0")
     if problems:
         raise Failed("the home screen runs under the system bars: " + "; ".join(problems))
+
+    screen = d.pixels()
+    if screen is None:
+        d.log("this Android version gives no plain picture of the screen, the two colour checks are left out")
+    else:
+        seen = shows_through(screen, home)
+        if seen:
+            raise Failed(f"the home screen shows through the app list: {seen} of the dock can be made out")
+        # The pages start just below the status bar, so the rows above them are that bar.
+        apart = contrast(screen, home.workspace.box[1])
+        d.log(f"status bar over the app list: darkest and brightest point are {apart} of 255 apart")
+        # Dark icons on the light list are about 145 apart, light icons on it about 20.
+        if apart < 80:
+            raise Failed("the status bar can hardly be read while the app list is open: "
+                         f"its darkest and its brightest point are only {apart} of 255 apart")
 
     d.tap(search)
     time.sleep(1.5)
