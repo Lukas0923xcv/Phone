@@ -93,13 +93,17 @@ object SystemBars {
         }
         // The stable insets leave out the keyboard, which older versions fold into the bottom inset.
         val all = asReceived(view, insets)
-        val cutout = if (Build.VERSION.SDK_INT >= 28) all.displayCutout else null
-        return Rect(
-            maxOf(all.stableInsetLeft, cutout?.safeInsetLeft ?: 0),
-            maxOf(all.stableInsetTop, cutout?.safeInsetTop ?: 0),
-            maxOf(all.stableInsetRight, cutout?.safeInsetRight ?: 0),
-            maxOf(all.stableInsetBottom, cutout?.safeInsetBottom ?: 0),
-        )
+        val bars = Rect(all.stableInsetLeft, all.stableInsetTop, all.stableInsetRight, all.stableInsetBottom)
+        if (Build.VERSION.SDK_INT >= 28) {
+            val cutout = all.displayCutout
+            if (cutout != null) {
+                bars.left = maxOf(bars.left, cutout.safeInsetLeft)
+                bars.top = maxOf(bars.top, cutout.safeInsetTop)
+                bars.right = maxOf(bars.right, cutout.safeInsetRight)
+                bars.bottom = maxOf(bars.bottom, cutout.safeInsetBottom)
+            }
+        }
+        return bars
     }
 
     /** How far the on-screen keyboard reaches up from the bottom of the window, 0 when hidden. */
