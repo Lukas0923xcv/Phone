@@ -16,11 +16,11 @@ concurrency:
 
 jobs:
   build:
-    name: Build, test and release
+    name: Build, unit tests and lint
     runs-on: ubuntu-latest
-    permissions:
-      # For the release 'latest' with the APK.
-      contents: write
+    outputs:
+      signed: ${{ steps.signing.outputs.available }}
+      version: ${{ steps.version.outputs.name }}
 
     steps:
       - name: Checkout repository
@@ -50,7 +50,7 @@ jobs:
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
             echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::The secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD are not set, so no APK is published. See the README, section 'Signing'."
+            echo "::warning::The secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD are not set, so no APK is published. See the README, section 'Build and signing'."
           fi
 
       - name: Build release APK
@@ -67,6 +67,10 @@ jobs:
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
 
+      - name: Note the version name
+        id: version
+        run: echo "name=1.0.$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Upload APK as workflow artifact
         if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
@@ -74,28 +78,13 @@ jobs:
           name: phone-launcher
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
-
-      - name: Publish 'latest' release
-        if: steps.signing.outputs.available == 'true' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cp app/build/outputs/apk/release/app-release.apk phone-launcher.apk
-          VERSION="1.0.$(git rev-list --count HEAD)"
-          gh release delete latest --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
-          gh release create latest phone-launcher.apk \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Phone Launcher $VERSION" \
-            --notes "Automatic build of commit $GITHUB_SHA. Installs over any earlier version without losing the home screen layout."
+          # A job that is run again replaces what its earlier attempt left.
+          overwrite: true
 
   emulator:
     name: Emulator test (Android API ${{ matrix.api-level }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    permissions:
-      # For the prerelease 'ci-smoke' with the screenshots and logs.
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -136,20 +125,14 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: python3 ci/smoke_test.py app/build/outputs/apk/debug/app-debug.apk smoke-out
 
-      # Screenshots and logs of the run, attached to a prerelease so they can be looked at afterwards.
-      - name: Publish screenshots and logs
+      - name: Keep screenshots and logs
         if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ARCHIVE="smoke-api${{ matrix.api-level }}.tar.gz"
-          tar czf "$ARCHIVE" smoke-out || exit 0
-          # Several jobs get here at the same time. Whichever comes first creates the release.
-          gh release view ci-smoke --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
-            gh release create ci-smoke --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-              --title "Emulator test output" \
-              --notes "Screenshots and logs of the latest emulator test runs. Not an app release." || true
-          gh release upload ci-smoke "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-api${{ matrix.api-level }}
+          path: smoke-out
+          if-no-files-found: warn
+          overwrite: true
 
   # The debug build is what the emulator jobs above test. This job signs the release build the
   # way the real one is signed, with a key that is made here and thrown away, and runs the same
@@ -158,9 +141,6 @@ jobs:
     name: Release build with a throwaway key (Android API 34)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    permissions:
-      # For the prerelease 'ci-smoke' with the screenshots and logs.
-      contents: write
     env:
       SMOKE_APP_ID: io.github.lukas0923xcv.phonelauncher
 
@@ -208,14 +188,41 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: python3 ci/smoke_test.py app/build/outputs/apk/release/app-release.apk smoke-out
 
-      - name: Publish screenshots and logs
+      - name: Keep screenshots and logs
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-release
+          path: smoke-out
+          if-no-files-found: warn
+          overwrite: true
+
+  # The APK is published only when every job above has passed. With a failed job the release
+  # 'latest' stays what it was.
+  publish:
+    name: Publish the APK
+    needs: [build, emulator, release-check]
+    if: needs.build.outputs.signed == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      # For the release 'latest' with the APK.
+      contents: write
+
+    steps:
+      - name: Download the signed APK
+        uses: actions/download-artifact@v4
+        with:
+          name: phone-launcher
+
+      - name: Publish 'latest' release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          tar czf smoke-release.tar.gz smoke-out || exit 0
-          gh release view ci-smoke --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
-            gh release create ci-smoke --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-              --title "Emulator test output" \
-              --notes "Screenshots and logs of the latest emulator test runs. Not an app release." || true
-          gh release upload ci-smoke smoke-release.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
+          mv app-release.apk phone-launcher.apk
+          gh release delete latest --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
+          gh release create latest phone-launcher.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Phone Launcher $VERSION" \
+            --notes "Automatic build of commit $GITHUB_SHA, published after the emulator tests passed. Installs over any earlier version without losing the home screen layout."
