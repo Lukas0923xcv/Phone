@@ -29,7 +29,7 @@ Each of these brings the previous home screen back.
 | Way | How |
 |---|---|
 | The switch | Open Phone Launcher in the app list, or touch and hold an empty spot of the home screen and choose "Switch launcher on or off". |
-| Quick Settings tile | Pull the status bar down twice and tap the Phone Launcher tile. The switch screen has a button that adds the tile. |
+| Quick Settings tile | Pull the status bar down twice and tap the Phone Launcher tile. The switch screen has a button that adds the tile. While the launcher is off, the same tile opens the switch screen and starts switching on. |
 | Android settings | Settings > Apps > Default apps > Home app. Choose the previous home screen. |
 | Uninstall | Uninstall Phone Launcher like any app. Android goes back to the home screen it came with. |
 | Safe mode | Open the power menu, then touch and hold Power off until Safe mode appears. In safe mode Android runs only the apps it came with, including its own home screen. |
@@ -98,6 +98,7 @@ What the launcher stores is its own arrangement (`layout.json`) and its settings
 
 - Every save writes a new file and then swaps it in. The version before stays as `layout.json.bak`.
 - A file that cannot be read is set aside and the backup is loaded. Nothing is overwritten with an empty home screen.
+- When a save fails, for example because the phone's storage is full, the launcher says so and saves again when you leave the home screen.
 - Before a change of the grid size or a loaded arrangement replaces the current one, the current arrangement is set aside. The newest five are kept, and "Bring back an earlier arrangement" restores one.
 - "Save the arrangement to a file" writes a copy to a place you choose.
 
@@ -113,7 +114,9 @@ This works because every release is signed with the same key and carries a highe
 
 ## Build and signing
 
-Every push to `main` runs the workflow `Build APK` (`.github/workflows/build.yml`): unit tests, lint, the release build, the permission check, a signature check, and the publication as release `latest`.
+Every push to `main` runs the workflow `Build APK` (`.github/workflows/build.yml`). One job runs the unit tests and lint, builds the release APK, checks the permissions it asks for and verifies its signature. Six more jobs run the emulator tests described under Tests. When all of them have passed, about 25 minutes after the push, the last job publishes the APK as release `latest`.
+
+When a job fails, nothing is published and the release stays what it was. A job that failed for a reason outside the app, an emulator that did not start for example, can be repeated on the page of the workflow run with Re-run failed jobs.
 
 Signing needs two repository secrets, entered once under Settings > Secrets and variables > Actions > New repository secret.
 
@@ -122,7 +125,7 @@ Signing needs two repository secrets, entered once under Settings > Secrets and 
 | `KEYSTORE_BASE64` | The keystore file, base64-encoded in one line |
 | `KEYSTORE_PASSWORD` | The password of the keystore and of its key `phonelauncher` |
 
-Without the secrets the workflow still builds and tests, but publishes no APK.
+Without the secrets the workflow still builds and tests, but publishes no APK. After entering them, start the workflow once by hand: Actions > Build APK > Run workflow.
 
 Keep the keystore file and its password in a safe place outside this repository. An APK signed with another key does not install over the existing app. The app would have to be uninstalled first, which deletes the launcher's arrangement.
 
@@ -146,4 +149,36 @@ For a local build, install JDK 17 and the Android SDK with platform 36 and run `
 
 ## Tests
 
-[FILL IN: emulator results]
+`./gradlew testDebugUnitTest` runs 67 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format and the search.
+
+`ci/smoke_test.py` drives an Android emulator through `adb` and uses the app with taps, drags and the home button. It has 18 steps.
+
+Nine are about the safety switch: installing changes nothing, the switch screen shows off, switching on with Keep and off again, the Switch back button, a single crash, two crashes, three starts that never reach the screen, a question nobody answers, and the Quick Settings tile in both directions.
+
+The other nine are about the home screen: the app list with search and the home button, drag and drop between the app list, pages, a folder, the dock and the bar that removes icons, a widget with its menu and a new size, the grid size with a return to the earlier arrangement, hiding an app, a restart and an update over the installed app, double tap to lock, and two steps that record the arrangement before the safety steps and compare it at the end.
+
+GitHub Actions runs the test on every push, on Google's emulator images (`google_apis`, x86_64, Pixel 6 profile): with the debug build on Android 8.0, 10, 13, 14 and 16, and with the release build on Android 14. That release build is signed in its job with a key that is created there and thrown away, and the key takes the same path through base64 as the real one. The screenshots and the device log of every job are attached to the workflow run as artifacts (`smoke-api26` to `smoke-api36` and `smoke-release`).
+
+Results of 07.12.2026 for commit `ec0e133` (workflow run 47804312440):
+
+| Emulator | Build | Passed | Skipped | Failed |
+|---|---|---|---|---|
+| Android 8.0 (API 26) | debug | 17 | 1 | 0 |
+| Android 10 (API 29) | debug | 17 | 1 | 0 |
+| Android 13 (API 33) | debug | 18 | 0 | 0 |
+| Android 14 (API 34) | debug | 18 | 0 | 0 |
+| Android 16 (API 36) | debug | 18 | 0 | 0 |
+| Android 14 (API 34) | release | 15 | 3 | 0 |
+
+The step skipped on Android 8.0 and 10 is double tap to lock. The test can send two taps quickly enough only from Android 11 on. On Android 8.0 there is nothing to test, because Android lets apps switch the display off only from version 9 on. The three steps skipped with the release build are the single crash, the two crashes and the three failed starts, because only the debug build can be told to fail on purpose.
+
+Not tested as of that date:
+
+- A real phone. The emulators run Google's Android with Pixel Launcher as the previous home screen. Samsung's One UI and Nothing OS bring their own home apps and settings pages.
+- Android 9, 11, 12 and 15.
+- The German texts on a screen. The emulators run in English.
+- Icon packs on a device. The reader for `appfilter.xml` has unit tests.
+- Requests from other apps to add a shortcut or a widget.
+- Saving the arrangement to a file and loading it through Android's file picker. The file format has unit tests.
+- A work profile.
+- An APK signed with the real key. The two secrets were not set yet, so no release existed.
