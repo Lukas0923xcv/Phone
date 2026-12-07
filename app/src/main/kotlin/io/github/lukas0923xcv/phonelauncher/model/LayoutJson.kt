@@ -8,11 +8,18 @@ import org.json.JSONObject
  * Reads and writes the layout file. The reader is forgiving on purpose: an
  * entry it cannot place where the file says is moved to a free cell instead of
  * being dropped, and an entry it cannot read at all is skipped without failing
- * the whole file.
+ * the whole file. Only a file with far more entries than a home screen can
+ * hold is turned down as a whole.
  */
 object LayoutJson {
 
     private const val VERSION = 1
+
+    /**
+     * The most entries a file may hold, folder contents included. Twelve pages of the largest
+     * grid and the dock have room for 763 items, so a file with more than this is no arrangement.
+     */
+    const val MAX_ENTRIES = 4000
 
     fun encode(layout: HomeLayout): String {
         val root = JSONObject()
@@ -27,7 +34,10 @@ object LayoutJson {
         return root.toString(2)
     }
 
-    /** Throws [JSONException] when the text is not a layout file at all. */
+    /** An item as the file describes it, before it has a place in the layout. */
+    private class Entry(val item: HomeItem, val container: Container, val page: Int, val x: Int, val y: Int)
+
+    /** Throws [JSONException] when the text is not a layout file at all, or holds more than any home screen does. */
     fun decode(text: String): HomeLayout {
         val root = JSONObject(text)
         if (!root.has("items") || !root.has("columns")) throw JSONException("not a Phone Launcher layout")
@@ -36,20 +46,50 @@ object LayoutJson {
             root.optInt("rows", HomeLayout.DEFAULT_ROWS),
             root.optInt("dockSlots", HomeLayout.DEFAULT_DOCK),
         )
-        layout.ensurePageCount(root.optInt("pages", 1))
+        val pages = root.optInt("pages", 1)
+        layout.ensurePageCount(pages)
 
         val array = root.getJSONArray("items")
-        val homeless = mutableListOf<HomeItem>()
+        if (array.length() > MAX_ENTRIES) throw JSONException("more than $MAX_ENTRIES entries")
+        val entries = ArrayList<Entry>()
+        val all = ArrayList<HomeItem>()
         for (i in 0 until array.length()) {
             val json = array.optJSONObject(i) ?: continue
             val item = decodeItem(json, allowFolder = true) ?: continue
             if (item is FolderItem && item.children.isEmpty()) continue
-            layout.noteExistingId(item.id)
-            if (item is FolderItem) item.children.forEach { layout.noteExistingId(it.id) }
+            all.add(item)
+            if (item is FolderItem) all.addAll(item.children)
+            if (all.size > MAX_ENTRIES) throw JSONException("more than $MAX_ENTRIES entries")
 
             val container = if (json.optString("container") == "dock") Container.DOCK else Container.DESKTOP
             val page = json.optInt("page", 0).coerceAtLeast(0)
-            if (!layout.place(item, container, page, json.optInt("x", -1), json.optInt("y", -1))) homeless.add(item)
+            entries.add(Entry(item, container, page, json.optInt("x", -1), json.optInt("y", -1)))
+        }
+
+        // Every id is unique. The ids of the file are all noted before a missing or repeated one is replaced.
+        val seen = HashSet<Long>()
+        for (item in all) {
+            if (item.id != 0L && seen.add(item.id)) layout.noteExistingId(item.id) else item.id = 0L
+        }
+        for (item in all) {
+            if (item.id == 0L) item.id = layout.newId()
+        }
+
+        // Pages past the ones a user can add by hand come from a full home screen. They are kept
+        // where the file's own page count covers them, and numbered without gaps, so that no file
+        // can ask for more pages than it has items.
+        val overflowPages = entries
+            .filter { it.container == Container.DESKTOP && it.page >= HomeLayout.MAX_PAGES && it.page < pages }
+            .map { it.page }
+            .toSortedSet()
+        val renumbered = HashMap<Int, Int>()
+        overflowPages.forEachIndexed { index, page -> renumbered[page] = HomeLayout.MAX_PAGES + index }
+        if (renumbered.isNotEmpty()) layout.restorePageCount(HomeLayout.MAX_PAGES + renumbered.size)
+
+        val homeless = mutableListOf<HomeItem>()
+        for (entry in entries) {
+            val page = if (entry.container == Container.DESKTOP) renumbered[entry.page] ?: entry.page else 0
+            if (!layout.place(entry.item, entry.container, page, entry.x, entry.y)) homeless.add(entry.item)
         }
         for (item in homeless) layout.placeAnywhere(item)
         for (folder in layout.items.filterIsInstance<FolderItem>()) layout.dissolveIfSmall(folder)

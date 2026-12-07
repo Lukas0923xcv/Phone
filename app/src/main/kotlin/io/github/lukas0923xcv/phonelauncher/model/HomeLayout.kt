@@ -28,7 +28,8 @@ class HomeLayout(columns: Int, rows: Int, dockSlots: Int) {
 
     /** Keeps [newId] ahead of ids that came from a saved file. */
     fun noteExistingId(id: Long) {
-        if (id >= nextId) nextId = id + 1
+        // The largest number there is has no successor. It stays a valid id, but sets no new start.
+        if (id >= nextId && id < Long.MAX_VALUE) nextId = id + 1
     }
 
     fun itemsOn(container: Container, page: Int): List<HomeItem> =
@@ -43,26 +44,38 @@ class HomeLayout(columns: Int, rows: Int, dockSlots: Int) {
 
     fun isRegionFree(
         container: Container, page: Int, x: Int, y: Int, spanX: Int, spanY: Int, ignore: HomeItem? = null,
-    ): Boolean {
+    ): Boolean =
+        isInside(container, page, x, y, spanX, spanY) && isClear(itemsOn(container, page), x, y, spanX, spanY, ignore)
+
+    private fun isInside(container: Container, page: Int, x: Int, y: Int, spanX: Int, spanY: Int): Boolean {
+        val columns = columnsOf(container)
+        val rows = rowsOf(container)
         if (x < 0 || y < 0 || spanX < 1 || spanY < 1) return false
-        if (x + spanX > columnsOf(container) || y + spanY > rowsOf(container)) return false
-        if (container == Container.DESKTOP && (page < 0 || page >= pageCount)) return false
-        return itemsOn(container, page).none { other ->
+        // Written without a sum: a cell number from a damaged file can be too large to add to.
+        if (spanX > columns || spanY > rows || x > columns - spanX || y > rows - spanY) return false
+        return container == Container.DOCK || page in 0 until pageCount
+    }
+
+    /** Whether the region touches none of [others], the items of one page or of the dock. */
+    private fun isClear(others: List<HomeItem>, x: Int, y: Int, spanX: Int, spanY: Int, ignore: HomeItem?): Boolean =
+        others.none { other ->
             other !== ignore &&
                 x < other.x + other.spanX && other.x < x + spanX &&
                 y < other.y + other.spanY && other.y < y + spanY
         }
-    }
 
     /** The free region closest to the wanted cell, or null when the page has no room. */
     fun findFreeCell(
         container: Container, page: Int, spanX: Int, spanY: Int, nearX: Int, nearY: Int, ignore: HomeItem? = null,
     ): Cell? {
+        if (spanX < 1 || spanY < 1) return null
+        if (container == Container.DESKTOP && page !in 0 until pageCount) return null
+        val others = itemsOn(container, page)
         var best: Cell? = null
         var bestDistance = Int.MAX_VALUE
         for (y in 0..rowsOf(container) - spanY) {
             for (x in 0..columnsOf(container) - spanX) {
-                if (!isRegionFree(container, page, x, y, spanX, spanY, ignore)) continue
+                if (!isClear(others, x, y, spanX, spanY, ignore)) continue
                 val distance = (x - nearX) * (x - nearX) + (y - nearY) * (y - nearY)
                 if (distance < bestDistance) {
                     bestDistance = distance
@@ -76,16 +89,24 @@ class HomeLayout(columns: Int, rows: Int, dockSlots: Int) {
     /**
      * The first free region in reading order, starting at [startPage]. Adds a
      * page when every existing one is full, so this always returns a place.
+     * That page may lie past [MAX_PAGES], which only limits the pages a user
+     * adds by hand.
      */
     fun firstFreeCell(startPage: Int, spanX: Int, spanY: Int): Placement {
         val sx = spanX.coerceIn(1, columns)
         val sy = spanY.coerceIn(1, rows)
+        val byPage = items.filter { it.container == Container.DESKTOP }.groupBy { it.page }
         var page = startPage.coerceIn(0, pageCount - 1)
         while (true) {
-            if (page >= pageCount) pageCount = page + 1
-            for (y in 0..rows - sy) {
-                for (x in 0..columns - sx) {
-                    if (isRegionFree(Container.DESKTOP, page, x, y, sx, sy)) return Placement(page, x, y)
+            val others = byPage[page].orEmpty()
+            // A page whose items take up every cell is passed over without trying its cells one by one.
+            if (others.sumOf { it.spanX * it.spanY } < columns * rows) {
+                for (y in 0..rows - sy) {
+                    for (x in 0..columns - sx) {
+                        if (!isClear(others, x, y, sx, sy, null)) continue
+                        if (page >= pageCount) pageCount = page + 1
+                        return Placement(page, x, y)
+                    }
                 }
             }
             page++
@@ -97,11 +118,17 @@ class HomeLayout(columns: Int, rows: Int, dockSlots: Int) {
     /** Puts an item on a free region. Returns false and changes nothing when the region is taken. */
     fun place(item: HomeItem, container: Container, page: Int, x: Int, y: Int): Boolean {
         val targetPage = if (container == Container.DOCK) 0 else page
+        // The dock holds single icons. The home screen offers no way to put a widget there either.
+        if (container == Container.DOCK && (item is WidgetItem || item.spanX != 1 || item.spanY != 1)) return false
+        val pagesBefore = pageCount
+        // A page after the last one opens with the first item put on it, up to the number a user may add.
         if (container == Container.DESKTOP && targetPage >= pageCount && targetPage < MAX_PAGES) {
             pageCount = targetPage + 1
         }
-        if (container == Container.DOCK && (item.spanX != 1 || item.spanY != 1)) return false
-        if (!isRegionFree(container, targetPage, x, y, item.spanX, item.spanY, ignore = item)) return false
+        if (!isRegionFree(container, targetPage, x, y, item.spanX, item.spanY, ignore = item)) {
+            pageCount = pagesBefore
+            return false
+        }
         detach(item)
         item.container = container
         item.page = targetPage
@@ -206,9 +233,13 @@ class HomeLayout(columns: Int, rows: Int, dockSlots: Int) {
         return pageCount - 1
     }
 
-    /** Drops empty pages at the end, always keeping one. */
-    fun trimTrailingEmptyPages() {
+    /**
+     * Drops empty pages at the end, always keeping one. Past [MAX_PAGES] a page
+     * only exists to hold items, so an empty one goes away there in the middle too.
+     */
+    fun trimEmptyPages() {
         while (pageCount > 1 && itemsOn(Container.DESKTOP, pageCount - 1).isEmpty()) pageCount--
+        for (page in pageCount - 1 downTo MAX_PAGES) removePageIfEmpty(page)
     }
 
     /** Removes an empty page in the middle and closes the gap. */
@@ -224,6 +255,15 @@ class HomeLayout(columns: Int, rows: Int, dockSlots: Int) {
 
     fun ensurePageCount(count: Int) {
         pageCount = maxOf(pageCount, minOf(count, MAX_PAGES))
+    }
+
+    /**
+     * Brings back the page count of a saved arrangement, which may lie past
+     * [MAX_PAGES] where [firstFreeCell] needed the room. The caller makes sure
+     * that the number is one that items account for.
+     */
+    fun restorePageCount(count: Int) {
+        pageCount = maxOf(pageCount, count)
     }
 
     /**

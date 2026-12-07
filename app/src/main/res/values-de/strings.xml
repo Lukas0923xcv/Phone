@@ -118,6 +118,7 @@
     <string name="settings_export">Anordnung in eine Datei speichern</string>
     <string name="settings_import">Anordnung aus einer Datei laden</string>
     <string name="export_done">Gespeichert</string>
+    <string name="save_failed">Die Anordnung konnte nicht gespeichert werden. Vielleicht ist der Speicher des Telefons voll.</string>
     <string name="export_failed">Die Datei konnte nicht geschrieben werden</string>
     <string name="settings_previous">Frühere Anordnung zurückholen</string>
     <string name="settings_previous_title">Anordnung vor der Änderung vom</string>

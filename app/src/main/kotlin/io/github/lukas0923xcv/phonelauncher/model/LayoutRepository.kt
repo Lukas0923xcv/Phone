@@ -1,7 +1,11 @@
 package io.github.lukas0923xcv.phonelauncher.model
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.widget.Toast
+import io.github.lukas0923xcv.phonelauncher.R
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -12,8 +16,14 @@ import java.util.concurrent.Executors
  */
 class LayoutRepository(context: Context) {
 
-    val store = LayoutStore(File(context.applicationContext.filesDir, "layout"))
+    private val context = context.applicationContext
+    val store = LayoutStore(File(this.context.filesDir, "layout"))
     private val writer = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
+    /** True after a save that did not reach the storage, until one does. */
+    @Volatile
+    private var saveFailed = false
 
     /** True when no saved layout existed and [layout] is the empty default. */
     var isFresh = false
@@ -51,12 +61,13 @@ class LayoutRepository(context: Context) {
     fun replaceWith(other: HomeLayout) {
         layout.items.clear()
         layout.resize(other.columns, other.rows, other.dockSlots)
-        layout.ensurePageCount(other.pageCount)
+        // The other layout was read from a file, which bounds its page count.
+        layout.restorePageCount(other.pageCount)
         for (item in other.allItemsDeep()) layout.noteExistingId(item.id)
         for (item in other.items.toList()) {
             if (!layout.place(item, item.container, item.page, item.x, item.y)) layout.placeAnywhere(item)
         }
-        layout.trimTrailingEmptyPages()
+        layout.trimEmptyPages()
         save()
     }
 
@@ -65,10 +76,21 @@ class LayoutRepository(context: Context) {
         writer.execute {
             try {
                 store.save(json)
+                saveFailed = false
             } catch (e: Exception) {
                 Log.e(TAG, "saving the layout failed", e)
+                // Said once per run of failures. The file on the phone is still the last one that was written.
+                if (!saveFailed) {
+                    saveFailed = true
+                    main.post { Toast.makeText(context, R.string.save_failed, Toast.LENGTH_LONG).show() }
+                }
             }
         }
+    }
+
+    /** Writes the arrangement once more if the last save failed, for example because the storage was full. */
+    fun saveAgainIfFailed() {
+        if (saveFailed) save()
     }
 
     fun notifyChangedElsewhere() {

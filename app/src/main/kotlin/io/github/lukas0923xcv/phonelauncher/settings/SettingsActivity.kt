@@ -265,7 +265,7 @@ class SettingsActivity : Activity() {
             keptBeforeGridChange = true
         }
         layout.resize(columns ?: layout.columns, rows ?: layout.rows, dock ?: layout.dockSlots)
-        layout.trimTrailingEmptyPages()
+        layout.trimEmptyPages()
         app.layouts.save()
         app.layouts.notifyChangedElsewhere()
         refreshValues()

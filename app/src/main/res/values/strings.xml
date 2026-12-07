@@ -120,6 +120,7 @@
     <string name="settings_export">Save the arrangement to a file</string>
     <string name="settings_import">Load an arrangement from a file</string>
     <string name="export_done">Saved</string>
+    <string name="save_failed">The arrangement could not be saved. The phone\'s storage may be full.</string>
     <string name="export_failed">The file could not be written</string>
     <string name="settings_previous">Bring back an earlier arrangement</string>
     <string name="settings_previous_title">Arrangement before the change on</string>

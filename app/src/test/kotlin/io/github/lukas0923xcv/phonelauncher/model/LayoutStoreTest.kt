@@ -68,6 +68,12 @@ class LayoutStoreTest {
         val result = store.load()
         assertEquals(LayoutStore.Source.UNFINISHED_SAVE, result.source)
         assertEquals(listOf("a", "b"), packages(result.layout))
+
+        // Loading finishes the swap. A next save that breaks off half way then costs nothing.
+        File(dir, "layout.json.tmp").writeText("{\"columns\":4,\"it")
+        val again = store.load()
+        assertEquals(LayoutStore.Source.MAIN, again.source)
+        assertEquals(listOf("a", "b"), packages(again.layout))
     }
 
     @Test

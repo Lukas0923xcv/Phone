@@ -213,7 +213,7 @@ class HomeLayoutTest {
         layout.place(item, Container.DESKTOP, 2, 0, 0)
         assertEquals(3, layout.pageCount)
         layout.remove(item)
-        layout.trimTrailingEmptyPages()
+        layout.trimEmptyPages()
         assertEquals(1, layout.pageCount)
     }
 
@@ -238,6 +238,54 @@ class HomeLayoutTest {
         assertEquals(HomeLayout.MAX_PAGES, layout.pageCount)
         layout.ensurePageCount(500)
         assertEquals(HomeLayout.MAX_PAGES, layout.pageCount)
+    }
+
+    @Test
+    fun `a full home screen grows past the maximum and gives the page back when it empties`() {
+        val layout = layout()
+        for (i in 0 until HomeLayout.MAX_PAGES * 24) layout.placeAnywhere(app("a$i"))
+        assertEquals(HomeLayout.MAX_PAGES, layout.pageCount)
+        val extra = app("extra")
+        assertEquals(Placement(HomeLayout.MAX_PAGES, 0, 0), layout.placeAnywhere(extra))
+        assertEquals(HomeLayout.MAX_PAGES + 1, layout.pageCount)
+        layout.trimEmptyPages()
+        assertEquals("a page with an item stays", HomeLayout.MAX_PAGES + 1, layout.pageCount)
+        layout.remove(extra)
+        layout.trimEmptyPages()
+        assertEquals(HomeLayout.MAX_PAGES, layout.pageCount)
+    }
+
+    @Test
+    fun `an empty page past the maximum closes up, one before it stays`() {
+        val layout = layout()
+        val all = (0 until (HomeLayout.MAX_PAGES + 2) * 24).map { app("a$it").also { item -> layout.placeAnywhere(item) } }
+        assertEquals(HomeLayout.MAX_PAGES + 2, layout.pageCount)
+        val last = all.last()
+        assertEquals(HomeLayout.MAX_PAGES + 1, last.page)
+        // Page 3 and the first page past the maximum lose all their items.
+        for (item in all.filter { it.page == 2 || it.page == HomeLayout.MAX_PAGES }) layout.remove(item)
+        layout.trimEmptyPages()
+        assertEquals(HomeLayout.MAX_PAGES + 1, layout.pageCount)
+        assertEquals(HomeLayout.MAX_PAGES, last.page)
+        assertTrue("an empty page among the first twelve is the user's to keep", layout.itemsOn(Container.DESKTOP, 2).isEmpty())
+    }
+
+    @Test
+    fun `a refused placement opens no page`() {
+        val layout = layout()
+        assertFalse(layout.place(app("a"), Container.DESKTOP, 5, -1, 0))
+        assertFalse(layout.place(app("b"), Container.DESKTOP, 5, 0, 99))
+        assertEquals(1, layout.pageCount)
+        assertFalse("a page past the maximum cannot be opened by hand", layout.place(app("c"), Container.DESKTOP, HomeLayout.MAX_PAGES, 0, 0))
+        assertEquals(1, layout.pageCount)
+    }
+
+    @Test
+    fun `a widget stays out of the dock, whatever its size`() {
+        val layout = layout()
+        val widget = WidgetItem(9, "p", "c", 0)
+        assertFalse(layout.place(widget, Container.DOCK, 0, 0, 0))
+        assertTrue(layout.items.isEmpty())
     }
 
     @Test

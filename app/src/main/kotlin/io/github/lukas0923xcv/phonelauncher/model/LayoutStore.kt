@@ -22,6 +22,7 @@ class LayoutStore(private val dir: File) {
 
     class LoadResult(val layout: HomeLayout?, val source: Source, val damagedCopy: File?)
 
+    @Synchronized
     fun load(): LoadResult {
         var damagedCopy: File? = null
         if (main.exists()) {
@@ -30,8 +31,13 @@ class LayoutStore(private val dir: File) {
             damagedCopy = setAside(main)
         }
         // A save that was interrupted between its two renames leaves the new
-        // version in the temporary file.
-        read(temp)?.let { return LoadResult(it, Source.UNFINISHED_SAVE, damagedCopy) }
+        // version in the temporary file. The second rename is done now. Left
+        // undone, the next save would write over the only copy of that version
+        // before the new one is complete.
+        read(temp)?.let {
+            if (!main.exists()) temp.renameTo(main)
+            return LoadResult(it, Source.UNFINISHED_SAVE, damagedCopy)
+        }
         read(backup)?.let { return LoadResult(it, Source.BACKUP, damagedCopy) }
         return LoadResult(null, Source.NONE, damagedCopy)
     }

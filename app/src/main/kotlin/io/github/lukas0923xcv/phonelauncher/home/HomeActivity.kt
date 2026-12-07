@@ -203,6 +203,7 @@ class HomeActivity :
             // Leaving the home screen makes a pending removal final.
             undoBar.finish()
             widgets.stop()
+            app.layouts.saveAgainIfFailed()
         }
         super.onStop()
     }
@@ -431,7 +432,7 @@ class HomeActivity :
 
     /** Saves the layout and shows its new state. Call after every change to it. */
     private fun commit() {
-        layout.trimTrailingEmptyPages()
+        layout.trimEmptyPages()
         app.layouts.save()
         bindLayout()
         reopenFolderIfShowing()
@@ -678,7 +679,7 @@ class HomeActivity :
             commit()
         } else if (moved || rebindAfterDrag) {
             // A page added for this drag and then not used goes away again.
-            layout.trimTrailingEmptyPages()
+            layout.trimEmptyPages()
             bindLayout()
         }
         rebindAfterDrag = false
@@ -903,7 +904,7 @@ class HomeActivity :
                 (item is ShortcutItem && item.packageName == packageName && item.userSerial == userSerial)
         }
         if (removed > 0) {
-            layout.trimTrailingEmptyPages()
+            layout.trimEmptyPages()
             app.layouts.save()
         }
     }
