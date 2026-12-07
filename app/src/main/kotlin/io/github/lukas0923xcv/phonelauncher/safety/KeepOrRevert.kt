@@ -28,6 +28,7 @@ class KeepOrRevert(private val activity: Activity, private val onSwitchedOff: ()
     private var timer: CountDownTimer? = null
 
     fun onResume() {
+        if (!state.homeSeenSinceSwitchOn) state.homeSeenSinceSwitchOn = true
         if (!state.pendingConfirmation || dialog != null) return
         val builder = AlertDialog.Builder(activity)
         val themed = builder.context

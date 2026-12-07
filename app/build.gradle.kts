@@ -64,6 +64,10 @@ android {
         textReport = true
         // Version nags about SDK and plugin releases are not defects in the app.
         disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "OldTargetApi")
+        // The German texts use Swiss spelling ("Schliessen"), which the spell check takes for typos.
+        disable += "Typos"
+        // Asks for plural forms on texts whose number is fixed, such as "three times".
+        disable += "PluralsCandidate"
     }
 
     testOptions {

@@ -42,6 +42,17 @@ class SafetyState(context: Context) {
             prefs.edit().putBoolean(KEY_PENDING, value).commit()
         }
 
+    /**
+     * True once the home screen has been in front since the launcher was last
+     * switched on. The switch screen uses it to tell a switch-on that still has
+     * to show the home screen from a later visit by the user.
+     */
+    var homeSeenSinceSwitchOn: Boolean
+        get() = prefs.getBoolean(KEY_HOME_SEEN, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_HOME_SEEN, value).commit()
+        }
+
     /** When the user last switched the launcher on. Failures before that moment no longer count. */
     val switchedOnAt: Long
         get() = prefs.getLong(KEY_SWITCHED_ON_AT, 0)
@@ -71,6 +82,7 @@ class SafetyState(context: Context) {
             .remove(KEY_CRASH_TIMES)
             .putInt(KEY_STARTS, 0)
             .putBoolean(KEY_PENDING, true)
+            .putBoolean(KEY_HOME_SEEN, false)
             .commit()
     }
 
@@ -86,6 +98,7 @@ class SafetyState(context: Context) {
         private const val KEY_LAST_CRASH_AT = "last_crash_at"
         private const val KEY_STARTS = "starts_without_frame"
         private const val KEY_PENDING = "pending_confirmation"
+        private const val KEY_HOME_SEEN = "home_seen_since_switch_on"
         private const val KEY_AUTO_OFF_REASON = "auto_off_reason"
         private const val KEY_AUTO_OFF_AT = "auto_off_at"
         private const val KEY_SWITCHED_ON_AT = "switched_on_at"

@@ -55,6 +55,20 @@ class IconCache(context: Context) {
         cache.evictAll()
     }
 
+    private var filledForSize = -1
+    private var filledForPack: String? = null
+
+    /** Forgets every icon when the icon size or icon pack setting differs from what the cache was filled with. */
+    fun syncWithSettings() {
+        val prefs = context.launcherApp.prefs
+        val size = prefs.iconSizeDp
+        val packName = prefs.iconPack
+        if (size == filledForSize && packName == filledForPack) return
+        filledForSize = size
+        filledForPack = packName
+        clear()
+    }
+
     /** Forgets the icons of one app, after it was updated. */
     fun forgetPackage(packageName: String) {
         for (key in cache.snapshot().keys) {

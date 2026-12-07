@@ -12,4 +12,12 @@
         <item name="android:windowShowWallpaper">true</item>
         <item name="android:windowContentOverlay">@null</item>
     </style>
+
+    <!-- A screen that only asks a question on top of whatever is showing. -->
+    <style name="Theme.PhoneLauncher.Dialog">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

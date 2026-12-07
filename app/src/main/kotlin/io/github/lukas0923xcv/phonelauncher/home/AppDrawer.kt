@@ -1,5 +1,6 @@
 package io.github.lukas0923xcv.phonelauncher.home
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Rect
 import android.text.Editable
@@ -24,6 +25,7 @@ import io.github.lukas0923xcv.phonelauncher.R
 import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
 import io.github.lukas0923xcv.phonelauncher.apps.SearchUtil
 import io.github.lukas0923xcv.phonelauncher.launcherApp
+import io.github.lukas0923xcv.phonelauncher.ui.PlainEditText
 import io.github.lukas0923xcv.phonelauncher.ui.dp
 import io.github.lukas0923xcv.phonelauncher.ui.roundedBackground
 import kotlin.math.abs
@@ -64,7 +66,7 @@ class AppDrawer(context: Context) : LinearLayout(context) {
         isClickable = true
         setBackgroundColor((context.getColor(R.color.surface) and 0x00FFFFFF) or 0xF2000000.toInt())
 
-        search = EditText(context).apply {
+        search = PlainEditText(context).apply {
             setHint(R.string.search_apps)
             setHintTextColor(context.getColor(R.color.on_surface_dim))
             setTextColor(context.getColor(R.color.on_surface))
@@ -208,6 +210,7 @@ class AppDrawer(context: Context) : LinearLayout(context) {
         return dy > touchSlop && dy > abs(dx) * 1.5f && listAtTop
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         // A touch on the panel's own background arrives here without passing the check above.
         if (!pulling && ev.actionMasked == MotionEvent.ACTION_MOVE && isPullDown(ev)) pulling = true

@@ -43,15 +43,86 @@
     <string name="switched_back">Phone Launcher ist aus. Dein bisheriger Startbildschirm ist zurück.</string>
 
     <!-- Home screen -->
-    <string name="home_hint">Nach oben wischen für alle Apps. Dort eine App gedrückt halten, um sie hier abzulegen.</string>
+    <string name="home_hint">Nach oben wischen für alle Apps. Dort eine App gedrückt halten und hierher ziehen. Eine leere Stelle gedrückt halten für Widgets und Einstellungen.</string>
     <string name="folder">Ordner</string>
     <string name="app_not_available">Diese App ist gerade nicht verfügbar</string>
     <string name="add_to_home">Zum Startbildschirm hinzufügen</string>
+    <string name="added_to_home">Zum Startbildschirm hinzugefügt</string>
     <string name="app_info">App-Info</string>
     <string name="menu_wallpaper">Hintergrundbild</string>
     <string name="menu_switch">Launcher ein- oder ausschalten</string>
+    <string name="remove">Entfernen</string>
+    <string name="removed_from_home">%1$s vom Startbildschirm entfernt</string>
+    <string name="undo">Rückgängig</string>
+    <string name="rename">Umbenennen</string>
+    <string name="resize">Grösse ändern</string>
+    <string name="width">Breite</string>
+    <string name="height">Höhe</string>
+    <string name="drop_remove">Entfernen</string>
+    <string name="drop_cancel">Abbrechen</string>
+    <string name="no_room_here">Hier ist kein Platz</string>
+    <string name="lock_not_ready">Doppeltippen zum Sperren braucht den Bedienungshilfen-Dienst von Phone Launcher. Schalte ihn in den Launcher-Einstellungen ein.</string>
+
+    <!-- Widgets -->
+    <string name="widget">Widget</string>
+    <string name="widgets">Widgets</string>
+    <string name="no_widgets">Keine App auf diesem Telefon bietet Widgets an.</string>
+    <string name="widget_size">%1$d × %2$d Felder</string>
+    <string name="widget_unavailable">Tippen, um dieses Widget neu einzurichten</string>
+    <string name="widget_not_added">Das Widget wurde nicht hinzugefügt</string>
+
+    <!-- An app asks to put a shortcut or widget on the home screen -->
+    <string name="pin_title">Zum Startbildschirm hinzufügen?</string>
+    <string name="pin_shortcut_message">%1$s möchte die Verknüpfung «%2$s» auf deinen Startbildschirm legen.</string>
+    <string name="pin_widget_message">%1$s möchte das Widget «%2$s» auf deinen Startbildschirm legen.</string>
+    <string name="add">Hinzufügen</string>
 
     <!-- App list -->
     <string name="search_apps">Apps suchen</string>
     <string name="no_apps_found">Keine Apps gefunden</string>
+    <string name="hide_app">In der App-Liste ausblenden</string>
+    <string name="app_hidden">%1$s ist ausgeblendet. Die Launcher-Einstellungen blenden die App wieder ein.</string>
+
+    <!-- Launcher settings -->
+    <string name="settings_home">Startbildschirm</string>
+    <string name="settings_columns">Spalten</string>
+    <string name="settings_rows">Zeilen</string>
+    <string name="settings_dock">Apps im Dock</string>
+    <string name="settings_icon_size">Symbolgrösse</string>
+    <string name="settings_labels">App-Namen anzeigen</string>
+    <string name="settings_icon_pack">Icon-Pack</string>
+    <string name="settings_icon_pack_default">Symbole der Apps</string>
+    <string name="settings_no_icon_packs">Es ist kein Icon-Pack installiert. Icon-Packs sind eigene Apps, die einen Satz Symbole mitbringen.</string>
+    <string name="settings_app_list">App-Liste</string>
+    <string name="settings_keyboard">Tastatur mit der App-Liste öffnen</string>
+    <string name="settings_hidden">Ausgeblendete Apps</string>
+    <string name="settings_hidden_none">Keine App ist ausgeblendet. Halte in der App-Liste eine App gedrückt und wähle «In der App-Liste ausblenden».</string>
+    <plurals name="settings_hidden_count">
+        <item quantity="one">%d App ausgeblendet</item>
+        <item quantity="other">%d Apps ausgeblendet</item>
+    </plurals>
+    <string name="settings_gestures">Gesten</string>
+    <string name="settings_swipe_down">Nach unten wischen für Benachrichtigungen</string>
+    <string name="settings_double_tap">Doppeltippen auf eine leere Stelle sperrt das Telefon</string>
+    <string name="settings_double_tap_old">Braucht Android 9 oder neuer</string>
+    <string name="lock_service_off">Der Sperrdienst ist noch nicht eingeschaltet. Tippe hier, um ihn einzurichten.</string>
+    <string name="none">Keine</string>
+    <string name="lock_setup_title">Sperrdienst einschalten</string>
+    <string name="lock_setup_text">Android erlaubt einer App das Ausschalten des Displays nur über einen Bedienungshilfen-Dienst. Der Dienst von Phone Launcher macht nur das. Er empfängt keine Ereignisse und kann den Bildschirm nicht lesen.\n\nÖffne in den Bedienungshilfen «Phone Launcher» unter «Installierte Apps» oder «Heruntergeladene Apps» und schalte den Dienst ein. Android zeigt dort für jeden Bedienungshilfen-Dienst dieselbe allgemeine Warnung.\n\nFalls Android meldet, die Einstellung sei eingeschränkt: Öffne die App-Info von Phone Launcher, tippe oben rechts auf die drei Punkte und wähle «Eingeschränkte Einstellungen zulassen». Schalte den Dienst danach ein.</string>
+    <string name="open_accessibility">Bedienungshilfen</string>
+    <string name="lock_service_summary">Doppeltippen auf den Startbildschirm sperrt das Telefon</string>
+    <string name="lock_service_description">Ein Doppeltippen auf eine leere Stelle des Startbildschirms von Phone Launcher schaltet das Display aus. Der Dienst macht nichts anderes. Er empfängt keine Ereignisse und kann den Bildschirm nicht lesen.</string>
+    <string name="settings_backup">Sicherung der Anordnung</string>
+    <string name="settings_export">Anordnung in eine Datei speichern</string>
+    <string name="settings_import">Anordnung aus einer Datei laden</string>
+    <string name="export_done">Gespeichert</string>
+    <string name="export_failed">Die Datei konnte nicht geschrieben werden</string>
+    <string name="settings_previous">Frühere Anordnung zurückholen</string>
+    <string name="settings_previous_title">Anordnung vor der Änderung vom</string>
+    <string name="import_title">Aktuelle Anordnung ersetzen?</string>
+    <string name="import_message">Der Startbildschirm übernimmt die gewählte Anordnung. Die aktuelle bleibt erhalten, «Frühere Anordnung zurückholen» stellt sie wieder her. Ein Widget, das Android nicht mehr kennt, braucht ein Tippen, um neu eingerichtet zu werden.</string>
+    <string name="import_done">Anordnung geladen</string>
+    <string name="import_failed">Diese Datei ist keine Anordnung von Phone Launcher</string>
+    <string name="replace">Ersetzen</string>
+    <string name="settings_launcher">Launcher</string>
 </resources>

@@ -122,10 +122,35 @@ class IconView(context: Context) : View(context) {
         return top + s.iconSize + gap
     }
 
+    /** Draws the icon without its label into a square of [size] pixels, for the picture that follows the finger. */
+    fun drawIconOnly(canvas: Canvas, size: Int) {
+        computeIconRect()
+        if (iconRect.width() <= 0f) return
+        val scale = size / iconRect.width()
+        canvas.save()
+        canvas.scale(scale, scale)
+        canvas.translate(-iconRect.left, -iconRect.top)
+        drawIcon(canvas)
+        canvas.restore()
+    }
+
     override fun onDraw(canvas: Canvas) {
         val s = style ?: return
         val textTop = computeIconRect()
+        drawIcon(canvas)
 
+        if (s.showLabel && label.isNotEmpty()) {
+            val available = width - dp(8)
+            if (fittedLabel == null || fittedWidth != available) {
+                fittedLabel = TextUtils.ellipsize(label, textPaint, available.toFloat(), TextUtils.TruncateAt.END)
+                fittedWidth = available
+            }
+            val text = fittedLabel!!
+            canvas.drawText(text, 0, text.length, width / 2f, textTop - textPaint.ascent(), textPaint)
+        }
+    }
+
+    private fun drawIcon(canvas: Canvas) {
         val folder = folderIcons
         if (folder != null) {
             val radius = iconRect.width() * 0.28f
@@ -141,16 +166,6 @@ class IconView(context: Context) : View(context) {
             }
         } else {
             icon?.let { canvas.drawBitmap(it, null, iconRect, iconPaint) }
-        }
-
-        if (s.showLabel && label.isNotEmpty()) {
-            val available = width - dp(8)
-            if (fittedLabel == null || fittedWidth != available) {
-                fittedLabel = TextUtils.ellipsize(label, textPaint, available.toFloat(), TextUtils.TruncateAt.END)
-                fittedWidth = available
-            }
-            val text = fittedLabel!!
-            canvas.drawText(text, 0, text.length, width / 2f, textTop - textPaint.ascent(), textPaint)
         }
     }
 }

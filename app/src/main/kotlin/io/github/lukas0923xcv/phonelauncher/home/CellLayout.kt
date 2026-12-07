@@ -29,6 +29,13 @@ class CellLayout(context: Context) : ViewGroup(context) {
     var cellHeight = 0
         private set
 
+    /** Above 0, every row gets this height and the view is as tall as its rows. For grids inside a scrolling parent. */
+    var fixedCellHeight = 0
+        set(value) {
+            field = value
+            requestLayout()
+        }
+
     private var highlight = Highlight.NONE
     private val highlightRect = RectF()
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -54,7 +61,11 @@ class CellLayout(context: Context) : ViewGroup(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val height = MeasureSpec.getSize(heightMeasureSpec)
+        val height = if (fixedCellHeight > 0) {
+            rows * fixedCellHeight + paddingTop + paddingBottom
+        } else {
+            MeasureSpec.getSize(heightMeasureSpec)
+        }
         setMeasuredDimension(width, height)
         cellWidth = ((width - paddingLeft - paddingRight) / columns).coerceAtLeast(0)
         cellHeight = ((height - paddingTop - paddingBottom) / rows).coerceAtLeast(0)

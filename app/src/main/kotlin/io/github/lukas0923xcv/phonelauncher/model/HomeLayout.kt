@@ -148,6 +148,7 @@ class HomeLayout(columns: Int, rows: Int, dockSlots: Int) {
         folder.x = target.x
         folder.y = target.y
         detach(added)
+        if (added.id == 0L) added.id = newId()
         items[items.indexOfFirst { it === target }] = folder
         folder.children.add(target)
         folder.children.add(added)

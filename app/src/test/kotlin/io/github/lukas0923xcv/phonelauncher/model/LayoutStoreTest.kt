@@ -96,12 +96,28 @@ class LayoutStoreTest {
     }
 
     @Test
-    fun `a copy kept before an import holds the old layout`() {
+    fun `an arrangement set aside before a change can be read back`() {
         val store = LayoutStore(File(folder.root, "layout"))
         store.save(layoutWith("a"))
-        val copy = store.keepCopy("layout.before-import.json")
+        assertTrue(store.previous().isEmpty())
+
+        store.keepPrevious(layoutWith("a"), 1_700_000_000_000)
         store.save(layoutWith("b"))
-        assertNotNull(copy)
-        assertEquals(listOf("a"), packages(LayoutJson.decode(copy!!.readText())))
+
+        val previous = store.previous().single()
+        assertEquals(1_700_000_000_000, previous.savedAt)
+        assertEquals(listOf("a"), packages(LayoutJson.decode(previous.file.readText())))
+        assertEquals(listOf("b"), packages(store.load().layout))
+    }
+
+    @Test
+    fun `only the newest arrangements set aside are kept`() {
+        val dir = File(folder.root, "layout")
+        val store = LayoutStore(dir)
+        for (time in 1L..8L) store.keepPrevious(layoutWith("p$time"), 1_700_000_000_000 + time)
+
+        val kept = store.previous()
+        assertEquals((8L downTo 4L).map { 1_700_000_000_000 + it }, kept.map { it.savedAt })
+        assertEquals(listOf("p8"), packages(LayoutJson.decode(kept.first().file.readText())))
     }
 }

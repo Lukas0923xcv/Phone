@@ -82,12 +82,8 @@ class SwitchActivity : Activity() {
         super.onResume()
         if (awaitingHomeSettings) {
             awaitingHomeSettings = false
-            if (HomeSwitch.isDefaultHome(this)) {
-                becameHome()
-                return
-            }
-            // Back from Android's settings without choosing this launcher: restore the off state.
-            abandonSwitchOn()
+            // Back from Android's settings. Without this launcher chosen there, the off state is restored.
+            if (HomeSwitch.isOn(this)) onSwitchedOn() else abandonSwitchOn()
             return
         }
         refresh()
@@ -114,7 +110,7 @@ class SwitchActivity : Activity() {
         // the home button), so the safety net is armed now and not when this screen comes back.
         state.resetForSwitchOn(System.currentTimeMillis())
         if (HomeSwitch.isDefaultHome(this)) {
-            becameHome()
+            onSwitchedOn()
             return
         }
         val request = HomeSwitch.roleRequestIntent(this)
@@ -136,8 +132,12 @@ class SwitchActivity : Activity() {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_ROLE) return
-        if (HomeSwitch.isDefaultHome(this)) {
-            becameHome()
+        // The answer can arrive long after the question. Android 16 shows the new home screen
+        // itself, and this screen only hears about it when the user comes back to it. By then
+        // the launcher may be off again, while Android still names it as the home app for a
+        // moment. So the switch's own state decides here, not Android's answer alone.
+        if (HomeSwitch.isOn(this)) {
+            onSwitchedOn()
             return
         }
         // Android answers at once, without showing its question, after the
@@ -174,11 +174,20 @@ class SwitchActivity : Activity() {
         }
     }
 
-    private fun becameHome() {
+    /**
+     * Android has made this the home app. The home screen comes next, unless it
+     * has been in front already: then Android brought it up by itself and the
+     * user has come back to this screen on purpose, so they stay here.
+     */
+    private fun onSwitchedOn() {
         switchingOn = false
         HomeSwitch.refreshTile(this)
-        HomeSwitch.showHome(this)
-        finish()
+        if (state.homeSeenSinceSwitchOn) {
+            refresh()
+        } else {
+            HomeSwitch.showHome(this)
+            finish()
+        }
     }
 
     private fun turnOff() {

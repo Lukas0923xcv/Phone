@@ -1,5 +1,6 @@
 package io.github.lukas0923xcv.phonelauncher.home
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -154,6 +155,7 @@ class Workspace(context: Context) : ViewGroup(context) {
         return false
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         velocityTracker?.addMovement(ev)
         when (ev.actionMasked) {

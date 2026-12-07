@@ -52,17 +52,34 @@ class LayoutStore(private val dir: File) {
         if (!temp.renameTo(main)) throw IOException("cannot move ${temp.name} to ${main.name}")
     }
 
-    /** Copies the current file aside before an import replaces it. */
+    /** An arrangement that was set aside before a change replaced or reshuffled it. */
+    class Previous(val file: File, val savedAt: Long)
+
+    /**
+     * Sets an arrangement aside before an import or a grid change, so that the
+     * change can be taken back. Only the newest few stay.
+     */
     @Synchronized
-    fun keepCopy(name: String): File? {
-        if (!main.exists()) return null
-        val copy = File(dir, name)
+    fun keepPrevious(json: String, now: Long): File? {
+        val copy = File(dir, "$PREVIOUS_PREFIX$now.json")
         return try {
-            main.copyTo(copy, overwrite = true)
+            dir.mkdirs()
+            copy.writeText(json, Charsets.UTF_8)
+            prune(PREVIOUS_PREFIX, MAX_PREVIOUS_COPIES)
+            copy
         } catch (e: IOException) {
             null
         }
     }
+
+    /** The arrangements set aside by [keepPrevious], newest first. */
+    fun previous(): List<Previous> =
+        dir.listFiles { f -> f.name.startsWith(PREVIOUS_PREFIX) && f.name.endsWith(".json") }
+            ?.mapNotNull { f ->
+                f.name.removePrefix(PREVIOUS_PREFIX).removeSuffix(".json").toLongOrNull()?.let { Previous(f, it) }
+            }
+            ?.sortedByDescending { it.savedAt }
+            ?: emptyList()
 
     private fun read(file: File): HomeLayout? {
         if (!file.exists()) return null
@@ -74,16 +91,24 @@ class LayoutStore(private val dir: File) {
     }
 
     private fun setAside(file: File): File? {
-        val copy = File(dir, "layout.damaged-${System.currentTimeMillis()}.json")
+        val copy = File(dir, "$DAMAGED_PREFIX${System.currentTimeMillis()}.json")
         if (!file.renameTo(copy)) return null
-        dir.listFiles { f -> f.name.startsWith("layout.damaged-") }
-            ?.sortedByDescending { it.name }
-            ?.drop(MAX_DAMAGED_COPIES)
-            ?.forEach { it.delete() }
+        prune(DAMAGED_PREFIX, MAX_DAMAGED_COPIES)
         return copy
     }
 
+    /** Deletes all but the newest files of one kind. Their names end in the time they were written. */
+    private fun prune(prefix: String, keep: Int) {
+        dir.listFiles { f -> f.name.startsWith(prefix) }
+            ?.sortedByDescending { it.name }
+            ?.drop(keep)
+            ?.forEach { it.delete() }
+    }
+
     private companion object {
+        const val DAMAGED_PREFIX = "layout.damaged-"
+        const val PREVIOUS_PREFIX = "layout.previous-"
         const val MAX_DAMAGED_COPIES = 3
+        const val MAX_PREVIOUS_COPIES = 5
     }
 }

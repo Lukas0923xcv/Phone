@@ -45,15 +45,86 @@
     <string name="switched_back">Phone Launcher is off. Your previous home screen is back.</string>
 
     <!-- Home screen -->
-    <string name="home_hint">Swipe up for all apps. Touch and hold an app there to put it here.</string>
+    <string name="home_hint">Swipe up for all apps. Touch and hold an app there and drag it here. Touch and hold an empty spot for widgets and settings.</string>
     <string name="folder">Folder</string>
     <string name="app_not_available">This app is not available right now</string>
     <string name="add_to_home">Add to home screen</string>
+    <string name="added_to_home">Added to the home screen</string>
     <string name="app_info">App info</string>
     <string name="menu_wallpaper">Wallpaper</string>
     <string name="menu_switch">Switch launcher on or off</string>
+    <string name="remove">Remove</string>
+    <string name="removed_from_home">%1$s removed from the home screen</string>
+    <string name="undo">Undo</string>
+    <string name="rename">Rename</string>
+    <string name="resize">Change size</string>
+    <string name="width">Width</string>
+    <string name="height">Height</string>
+    <string name="drop_remove">Remove</string>
+    <string name="drop_cancel">Cancel</string>
+    <string name="no_room_here">No room here</string>
+    <string name="lock_not_ready">Double tap to lock needs the Phone Launcher accessibility service. Switch it on in the launcher settings.</string>
+
+    <!-- Widgets -->
+    <string name="widget">Widget</string>
+    <string name="widgets">Widgets</string>
+    <string name="no_widgets">No app on this phone offers widgets.</string>
+    <string name="widget_size">%1$d × %2$d cells</string>
+    <string name="widget_unavailable">Tap to set up this widget again</string>
+    <string name="widget_not_added">The widget was not added</string>
+
+    <!-- An app asks to put a shortcut or widget on the home screen -->
+    <string name="pin_title">Add to home screen?</string>
+    <string name="pin_shortcut_message">%1$s wants to put the shortcut \"%2$s\" on your home screen.</string>
+    <string name="pin_widget_message">%1$s wants to put the widget \"%2$s\" on your home screen.</string>
+    <string name="add">Add</string>
 
     <!-- App list -->
     <string name="search_apps">Search apps</string>
     <string name="no_apps_found">No apps found</string>
+    <string name="hide_app">Hide from app list</string>
+    <string name="app_hidden">%1$s is hidden. The launcher settings show it again.</string>
+
+    <!-- Launcher settings -->
+    <string name="settings_home">Home screen</string>
+    <string name="settings_columns">Columns</string>
+    <string name="settings_rows">Rows</string>
+    <string name="settings_dock">Apps in the dock</string>
+    <string name="settings_icon_size">Icon size</string>
+    <string name="settings_labels">Show app names</string>
+    <string name="settings_icon_pack">Icon pack</string>
+    <string name="settings_icon_pack_default">Icons of the apps</string>
+    <string name="settings_no_icon_packs">No icon pack is installed. Icon packs are separate apps that bring a set of icons.</string>
+    <string name="settings_app_list">App list</string>
+    <string name="settings_keyboard">Open the keyboard with the app list</string>
+    <string name="settings_hidden">Hidden apps</string>
+    <string name="settings_hidden_none">No app is hidden. Touch and hold an app in the app list and choose Hide from app list.</string>
+    <plurals name="settings_hidden_count">
+        <item quantity="one">%d app hidden</item>
+        <item quantity="other">%d apps hidden</item>
+    </plurals>
+    <string name="settings_gestures">Gestures</string>
+    <string name="settings_swipe_down">Swipe down for notifications</string>
+    <string name="settings_double_tap">Double tap an empty spot to lock</string>
+    <string name="settings_double_tap_old">Needs Android 9 or newer</string>
+    <string name="lock_service_off">The lock service is not switched on yet. Tap here to set it up.</string>
+    <string name="none">None</string>
+    <string name="lock_setup_title">Switch on the lock service</string>
+    <string name="lock_setup_text">Android lets an app switch the display off only through an accessibility service. The service of Phone Launcher does this one thing. It receives no events and cannot read the screen.\n\nIn the accessibility settings, open Phone Launcher under Installed apps or Downloaded apps and switch it on. Android shows the same general warning there for every accessibility service.\n\nIf Android says the setting is restricted: open App info for Phone Launcher, tap the three dots in the top right corner and choose Allow restricted settings. Then switch the service on.</string>
+    <string name="open_accessibility">Accessibility settings</string>
+    <string name="lock_service_summary">Double tap the home screen to lock</string>
+    <string name="lock_service_description">Lets a double tap on an empty spot of the Phone Launcher home screen switch the display off. The service does nothing else. It receives no events and cannot read the screen.</string>
+    <string name="settings_backup">Backup of the arrangement</string>
+    <string name="settings_export">Save the arrangement to a file</string>
+    <string name="settings_import">Load an arrangement from a file</string>
+    <string name="export_done">Saved</string>
+    <string name="export_failed">The file could not be written</string>
+    <string name="settings_previous">Bring back an earlier arrangement</string>
+    <string name="settings_previous_title">Arrangement before the change on</string>
+    <string name="import_title">Replace the current arrangement?</string>
+    <string name="import_message">The home screen takes over the chosen arrangement. The current one is kept, and Bring back an earlier arrangement restores it. A widget that Android no longer knows needs a tap to be set up again.</string>
+    <string name="import_done">Arrangement loaded</string>
+    <string name="import_failed">This file is not a Phone Launcher arrangement</string>
+    <string name="replace">Replace</string>
+    <string name="settings_launcher">Launcher</string>
 </resources>

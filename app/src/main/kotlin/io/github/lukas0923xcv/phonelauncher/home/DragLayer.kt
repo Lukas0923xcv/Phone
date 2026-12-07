@@ -1,5 +1,6 @@
 package io.github.lukas0923xcv.phonelauncher.home
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -30,6 +31,12 @@ class DragLayer(context: Context) : FrameLayout(context) {
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val triggerDistance = dp(40)
+    /** Where the finger was last seen, in this view's coordinates. A drag starts from here. */
+    var lastTouchX = 0f
+        private set
+    var lastTouchY = 0f
+        private set
+
     private var downX = 0f
     private var downY = 0f
     private var swipeAllowed = false
@@ -38,6 +45,8 @@ class DragLayer(context: Context) : FrameLayout(context) {
     private var swallowing = false
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        lastTouchX = ev.x
+        lastTouchY = ev.y
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
@@ -59,6 +68,7 @@ class DragLayer(context: Context) : FrameLayout(context) {
         return false
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             // Reached only when no child wanted the touch, for example on the gap around the dock.

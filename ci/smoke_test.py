@@ -4,13 +4,14 @@ Smoke test for the debug build on an Android emulator, driven through adb.
 
 Usage: smoke_test.py <apk> <output directory>
 
-The test installs the app and walks through the safety switch: on, the
-question whether to keep it, off, the crash guard, the unanswered question and
-the Quick Settings tile. It also checks the basics of the home screen. Every
-step leaves screenshots in the output directory. Exit code 0 means every step
-passed.
+The test installs the app and walks through the safety switch (on, the
+question whether to keep it, off, the crash guard, the unanswered question,
+the Quick Settings tile) and through the home screen (app list, drag and drop,
+folders, the dock, widgets, settings, a restart and an update). Every step
+leaves screenshots in the output directory. Exit code 0 means no step failed.
 """
 
+import math
 import os
 import re
 import subprocess
@@ -23,11 +24,138 @@ APP_ID = "io.github.lukas0923xcv.phonelauncher.debug"
 NAMESPACE = "io.github.lukas0923xcv.phonelauncher"
 SWITCH_SCREEN = f"{APP_ID}/{NAMESPACE}.safety.SwitchActivity"
 TILE = f"{APP_ID}/{NAMESPACE}.safety.SwitchTileService"
+LOCK_SERVICE = f"{APP_ID}/{NAMESPACE}.home.LockService"
 LABEL = "Phone Launcher"
+
+# The grid of a fresh install.
+COLUMNS = 4
+ROWS = 6
+
+ON = "on"
+OFF = "off"
 
 
 class Failed(Exception):
     pass
+
+
+class Skipped(Exception):
+    pass
+
+
+class Node:
+    def __init__(self, element, parent):
+        self.parent = parent
+        self.text = element.get("text", "")
+        self.desc = element.get("content-desc", "")
+        self.cls = element.get("class", "")
+        self.pkg = element.get("package", "")
+        self.rid = element.get("resource-id", "")
+        self.checked = element.get("checked") == "true"
+        self.enabled = element.get("enabled") == "true"
+        self.clickable = element.get("clickable") == "true"
+        numbers = [int(value) for value in re.findall(r"-?\d+", element.get("bounds", ""))]
+        self.box = tuple(numbers) if len(numbers) == 4 else (0, 0, 0, 0)
+        self.children = [Node(child, self) for child in element.findall("node")]
+
+    def walk(self):
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+    def center(self):
+        left, top, right, bottom = self.box
+        return (left + right) // 2, (top + bottom) // 2
+
+    def width(self):
+        return self.box[2] - self.box[0]
+
+    def contains(self, point):
+        left, top, right, bottom = self.box
+        return left <= point[0] < right and top <= point[1] < bottom
+
+
+def is_icon(node):
+    return node.pkg == APP_ID and node.cls == "android.view.View" and node.desc != ""
+
+
+class Home:
+    """The parts of the launcher's home screen, picked out of a dump of the screen."""
+
+    def __init__(self, nodes):
+        self.nodes = nodes
+        layer = None
+        for node in nodes:
+            if node.rid == "android:id/content" and node.pkg == APP_ID and node.children:
+                layer = node.children[0]
+                break
+        parts = layer.children if layer is not None else []
+        # The pages and the dock are the only plain view groups directly under the root.
+        groups = [n for n in parts if n.cls == "android.view.ViewGroup"]
+        self.workspace = groups[0] if groups else None
+        self.dock = groups[1] if len(groups) > 1 else None
+        pages = self.workspace.children if self.workspace is not None else []
+        self.page = pages[0] if pages else None
+        self.valid = self.page is not None and self.dock is not None
+        self.drawer = next(
+            (n for n in parts if n.cls == "android.widget.LinearLayout"
+             and any(m.cls == "android.widget.EditText" for m in n.walk())), None)
+        self.folder = next((n for n in parts if n.cls == "android.widget.FrameLayout"), None)
+
+    def page_icons(self):
+        return [n for n in self.page.children if is_icon(n)]
+
+    def page_icon(self, name):
+        return next((n for n in self.page_icons() if n.desc == name), None)
+
+    def widgets(self):
+        return [n for n in self.page.children if n.cls == "android.widget.FrameLayout"]
+
+    def dock_icons(self):
+        return sorted((n for n in self.dock.children if is_icon(n)), key=lambda n: n.box[0])
+
+    def drawer_icons(self):
+        if self.drawer is None:
+            return []
+        grid = next((n for n in self.drawer.walk() if n.cls == "android.widget.GridView"), None)
+        return [n for n in grid.children if is_icon(n)] if grid is not None else []
+
+    def folder_icons(self):
+        return [n for n in self.folder.walk() if is_icon(n)] if self.folder is not None else []
+
+    def names(self):
+        return {n.desc for n in self.page_icons()} | {n.desc for n in self.dock_icons()}
+
+    def has_text(self, text):
+        return any(n.text == text for n in self.nodes)
+
+
+def cell_center(page, col, row, columns=COLUMNS, rows=ROWS):
+    left, top, right, bottom = page.box
+    return (int(left + (col + 0.5) * (right - left) / columns), int(top + (row + 0.5) * (bottom - top) / rows))
+
+
+def empty_spot(home):
+    """The centre of a free cell of the page, looked for from the bottom right."""
+    for row in range(ROWS - 1, -1, -1):
+        for col in range(COLUMNS - 1, -1, -1):
+            point = cell_center(home.page, col, row)
+            if not any(child.contains(point) for child in home.page.children):
+                return point
+    raise Failed("the page has no free cell")
+
+
+def distance(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def arrangement(home):
+    """What is on the home screen and where, in a form that can be compared."""
+    return {
+        "page": sorted((n.desc, n.box) for n in home.page_icons()),
+        "dock": [n.desc for n in home.dock_icons()],
+        "widgets": sorted(n.box for n in home.widgets()),
+    }
 
 
 class Device:
@@ -39,6 +167,7 @@ class Device:
         self.height = 2400
         self.stock_home = ""
         self.stock_package = ""
+        self.motion_events = False
         self.log_lines = []
 
     # adb plumbing
@@ -69,14 +198,20 @@ class Device:
     # what is on the screen
 
     def dump(self):
+        """Every node of the window in front, parents before their children."""
         for _ in range(4):
             out = self.sh("uiautomator dump /sdcard/smoke_ui.xml 2>&1")
             if "dumped to" in out:
                 xml = self.adb("exec-out", "cat", "/sdcard/smoke_ui.xml").decode("utf-8", "replace")
                 try:
-                    return [Node(element) for element in ET.fromstring(xml).iter("node")]
+                    root = ET.fromstring(xml)
                 except ET.ParseError:
-                    pass
+                    root = None
+                if root is not None:
+                    nodes = []
+                    for element in root.findall("node"):
+                        nodes.extend(Node(element, None).walk())
+                    return nodes
             time.sleep(1)
         return []
 
@@ -88,9 +223,37 @@ class Device:
                     seen.append(value)
         return " | ".join(seen)[:1500]
 
-    def tap(self, node):
-        x, y = node.center()
+    def tap(self, target):
+        x, y = target.center() if isinstance(target, Node) else target
         self.sh(f"input tap {x} {y}")
+
+    def long_press(self, target):
+        x, y = target.center() if isinstance(target, Node) else target
+        self.sh(f"input swipe {x} {y} {x} {y} 900")
+        time.sleep(0.5)
+
+    def drag(self, start, end):
+        """Touch and hold at start, then move to end and let go."""
+        (x1, y1), (x2, y2) = start, end
+        if self.motion_events:
+            out = self.sh(f"input motionevent DOWN {x1} {y1}")
+            if "rror" in out or "sage" in out:
+                self.log("this Android has no 'input motionevent', falling back to 'input draganddrop'")
+                self.motion_events = False
+        if self.motion_events:
+            # Hold still until the long press has fired for certain, then move in a few steps.
+            time.sleep(0.9)
+            steps = 6
+            for i in range(1, steps + 1):
+                self.sh(f"input motionevent MOVE {x1 + (x2 - x1) * i // steps} {y1 + (y2 - y1) * i // steps}")
+            time.sleep(0.4)
+            self.sh(f"input motionevent UP {x2} {y2}")
+        else:
+            # Here one command does the whole gesture, and it starts to move at the moment the long
+            # press is due. It has to move slowly, so that the first steps do not count as a swipe.
+            millis = int(min(40000, max(8000, distance(start, end) * 32)))
+            self.sh(f"input draganddrop {x1} {y1} {x2} {y2} {millis}", timeout=120)
+        time.sleep(0.7)
 
     def wait_node(self, predicate, what, timeout=25):
         deadline = time.time() + timeout
@@ -111,6 +274,34 @@ class Device:
                 return
             time.sleep(0.7)
         raise Failed(f"timed out waiting for {what}")
+
+    def wait_home(self, pick, what, timeout=25):
+        """Waits until the home screen is in front and pick(home) returns something, and returns that."""
+        deadline = time.time() + timeout
+        nodes = []
+        while time.time() < deadline:
+            nodes = self.dump()
+            self.dismiss_not_responding(nodes)
+            home = Home(nodes)
+            if home.valid:
+                found = pick(home)
+                if found:
+                    return found
+            time.sleep(0.7)
+        raise Failed(f"did not find {what}. On screen: {self.texts(nodes)}")
+
+    def find_scrolling(self, predicate, what, swipes=6):
+        """Looks for a node on a scrolling screen, moving down until it is well clear of the lower edge."""
+        nodes = []
+        for _ in range(swipes + 1):
+            nodes = self.dump()
+            for node in nodes:
+                if predicate(node) and node.box[1] < node.box[3] <= self.height * 0.9:
+                    return node
+            x = self.width // 2
+            self.sh(f"input swipe {x} {int(self.height * 0.7)} {x} {int(self.height * 0.4)} 300")
+            time.sleep(0.8)
+        raise Failed(f"did not find {what}. On screen: {self.texts(nodes)}")
 
     def dismiss_not_responding(self, nodes):
         # Slow emulators show "isn't responding" for system apps. "Wait" keeps the test going.
@@ -144,11 +335,16 @@ class Device:
     def resumed(self):
         out = self.sh("dumpsys activity activities")
         for pattern in (r"topResumedActivity=ActivityRecord\{[^}]*? u\d+ ([^ }]+)",
-                        r"mResumedActivity: ActivityRecord\{[^}]*? u\d+ ([^ }]+)"):
+                        r"mResumedActivity: ActivityRecord\{[^}]*? u\d+ ([^ }]+)",
+                        r"ResumedActivity: ActivityRecord\{[^}]*? u\d+ ([^ }]+)"):
             match = re.search(pattern, out)
             if match:
                 return match.group(1)
         return ""
+
+    def asleep(self):
+        out = self.sh("dumpsys power | grep mWakefulness=")
+        return "Asleep" in out or "Dozing" in out
 
     def marker(self, name, present):
         if present:
@@ -162,10 +358,12 @@ class Device:
         blocks = out.split("FATAL EXCEPTION")
         return [block[:1500] for block in blocks[1:] if APP_ID in block]
 
-    # the launcher's own screens
+    # the switch
 
     def open_switch_screen(self):
-        self.sh(f"am start -W -n {SWITCH_SCREEN}")
+        # The same intent as a tap on the app icon.
+        self.sh("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "
+                f"-n {SWITCH_SCREEN}")
         return self.wait_node(lambda n: n.cls == "android.widget.Switch" and n.pkg == APP_ID, "the switch")
 
     def switch_on(self):
@@ -201,6 +399,15 @@ class Device:
             lambda: not any(n.text == "Keep Phone Launcher?" for n in self.dump()),
             "the question to close")
 
+    def switch_off(self):
+        """Switches off through the switch screen, the way a user does."""
+        switch = self.open_switch_screen()
+        if not switch.checked:
+            raise Failed("the switch shows off while the launcher is the home app")
+        self.tap(switch)
+        self.wait_until(lambda: self.default_home() == self.stock_home,
+                        "the previous home app to be the default again")
+
     def force_off(self):
         """Brings the phone back to the stock home screen without relying on the launcher's own UI."""
         self.marker("crash_on_start", False)
@@ -212,34 +419,92 @@ class Device:
         time.sleep(2)
         self.dismiss_crash_dialog()
 
+    def ensure_off(self):
+        if APP_ID not in self.default_home():
+            return
+        try:
+            self.switch_off()
+        except Failed as error:
+            self.log(f"switching off through the switch screen failed ({error}), forcing it")
+            self.force_off()
+        self.sh("input keyevent KEYCODE_HOME")
+        time.sleep(1.5)
+
+    def ensure_on(self):
+        if APP_ID not in self.default_home():
+            self.switch_on()
+            self.keep()
+        self.go_home()
+
     def notice(self, fragment, what):
         """Opens the switch screen and waits for the notice that explains why the launcher switched itself off."""
         self.open_switch_screen()
         return self.wait_node(lambda n: "switched itself off" in n.text and fragment in n.text, what)
 
+    # the home screen
 
-class Node:
-    def __init__(self, element):
-        self.text = element.get("text", "")
-        self.desc = element.get("content-desc", "")
-        self.cls = element.get("class", "")
-        self.pkg = element.get("package", "")
-        self.rid = element.get("resource-id", "")
-        self.checked = element.get("checked") == "true"
-        self.enabled = element.get("enabled") == "true"
-        numbers = [int(value) for value in re.findall(r"-?\d+", element.get("bounds", ""))]
-        self.box = tuple(numbers) if len(numbers) == 4 else (0, 0, 0, 0)
+    def go_home(self):
+        """Brings the launcher's home screen to the front with nothing open on top of it."""
+        nodes = []
+        for _ in range(5):
+            self.sh("input keyevent KEYCODE_HOME")
+            time.sleep(1.5)
+            nodes = self.dump()
+            self.dismiss_not_responding(nodes)
+            keep = next((n for n in nodes if n.text.lower() == "keep" and n.cls.endswith("Button")), None)
+            if keep is not None:
+                self.tap(keep)
+                continue
+            home = Home(nodes)
+            if home.valid and home.drawer is None and home.folder is None:
+                return home
+            # A dialog of the launcher or a screen of another app is in the way.
+            self.sh("input keyevent KEYCODE_BACK")
+            time.sleep(0.7)
+        raise Failed(f"the home screen did not come to the front. On screen: {self.texts(nodes)}")
 
-    def center(self):
-        left, top, right, bottom = self.box
-        return (left + right) // 2, (top + bottom) // 2
+    def open_drawer(self):
+        home = self.go_home()
+        # A swipe up that starts in the dock, the way a thumb does it.
+        x, y = home.dock.center()
+        self.sh(f"input swipe {x} {y} {x} {y - int(self.height * 0.35)} 200")
+        return self.wait_home(lambda h: h if h.drawer is not None and h.drawer_icons() else None,
+                              "the app list with its apps")
+
+    def add_from_list(self, target, taken):
+        """Drags an app out of the app list onto the page. Returns the app's name."""
+        home = self.open_drawer()
+        names = [n.desc for n in home.drawer_icons()]
+        sources = [n for n in home.drawer_icons()
+                   if n.desc not in taken and names.count(n.desc) == 1
+                   and distance(n.center(), target) > 300 and n.box[3] < self.height * 0.8]
+        if not sources:
+            raise Failed(f"found no app in the list to drag. Visible: {names}")
+        source = sources[0]
+        self.log(f"dragging {source.desc} from the app list at {source.center()} to {target}")
+        self.drag(source.center(), target)
+        self.wait_home(
+            lambda h: h if h.drawer is None and h.page_icon(source.desc) is not None else None,
+            f"{source.desc} on the home screen after the drag")
+        return source.desc
+
+    def open_home_menu(self, entry):
+        home = self.go_home()
+        self.long_press(empty_spot(home))
+        self.tap(self.wait_node(lambda n: n.text == entry and n.pkg == APP_ID,
+                                f"the entry '{entry}' in the menu of the home screen"))
+
+    def open_settings(self):
+        self.open_home_menu("Launcher settings")
+        self.wait_until(lambda: "SettingsActivity" in self.resumed(), "the launcher settings to open")
+        # The screen keeps its scroll position between visits. Start from the top.
+        x = self.width // 2
+        for _ in range(2):
+            self.sh(f"input swipe {x} {int(self.height * 0.3)} {x} {int(self.height * 0.8)} 150")
+        time.sleep(1)
 
 
-def is_icon(node):
-    return node.pkg == APP_ID and node.cls == "android.view.View" and node.desc != ""
-
-
-# The steps. Each one starts with the launcher switched off and leaves it off.
+# The steps. Each one says whether it needs the launcher on or off when it starts.
 
 def step_install(d, apk):
     d.stock_home = d.default_home()
@@ -275,61 +540,400 @@ def step_switch_screen(d):
 
 def step_on_keep_off(d):
     d.switch_on()
+    d.wait_node(lambda n: n.text == "Keep Phone Launcher?", "the question whether to keep the launcher")
     d.shot("keep-question")
     d.keep()
+    home = d.wait_home(lambda h: h, "the home screen")
     d.shot("home-first-run")
-    icons = [n.desc for n in d.dump() if is_icon(n)]
-    d.log(f"icons on the home screen after the first run: {icons}")
-    if not icons:
+    d.log(f"dock after the first run: {[n.desc for n in home.dock_icons()]}")
+    if not home.dock_icons():
         raise Failed("the dock is empty after the first run")
 
+    # The app icon must lead to the switch, also right after switching on.
     switch = d.open_switch_screen()
     d.shot("switch-screen-on")
     if not switch.checked:
         raise Failed("the switch shows off while the launcher is the home app")
+    d.wait_node(lambda n: n.text.startswith("Phone Launcher is your home screen"),
+                "the status line 'Phone Launcher is your home screen'")
     d.tap(switch)
     d.wait_until(lambda: d.default_home() == d.stock_home, "the previous home app to be the default again")
     if any(APP_ID in candidate for candidate in d.home_candidates()):
         raise Failed("still offered as a home app after switching off")
+    d.wait_node(lambda n: n.text.startswith("Phone Launcher is off"), "the status line 'Phone Launcher is off'")
     d.sh("input keyevent KEYCODE_HOME")
     d.wait_until(lambda: d.stock_package in d.resumed(), "the previous home screen to come to the front")
     time.sleep(1)
     d.shot("stock-home-after-off")
 
+    # Right after switching off, the switch screen must open and stay open too.
+    switch = d.open_switch_screen()
+    time.sleep(2)
+    if APP_ID not in d.resumed():
+        raise Failed("the switch screen went away again right after it was opened")
+    if switch.checked:
+        raise Failed("the switch shows on after switching off")
 
-def step_home_basics(d):
-    d.switch_on()
-    d.keep()
-    d.sh(f"input swipe {d.width // 2} {int(d.height * 0.6)} {d.width // 2} {int(d.height * 0.25)} 200")
-    search = d.wait_node(lambda n: n.pkg == APP_ID and n.cls == "android.widget.EditText", "the search field of the app list")
+
+def step_app_list(d):
+    home = d.open_drawer()
     time.sleep(1)
     d.shot("app-list")
-    apps = [n.desc for n in d.dump() if is_icon(n)]
+    apps = [n.desc for n in home.drawer_icons()]
     d.log(f"{len(apps)} apps visible in the list: {apps}")
     if len(apps) < 5:
         raise Failed("the app list shows fewer than five apps")
 
+    search = next(n for n in home.drawer.walk() if n.cls == "android.widget.EditText")
     d.tap(search)
     time.sleep(1.5)
     d.sh("input text sett")
-    target = d.wait_node(lambda n: is_icon(n) and n.desc == "Settings", "Settings in the search result")
+    target = d.wait_home(
+        lambda h: next((n for n in h.drawer_icons() if n.desc == "Settings"), None),
+        "Settings in the search result")
     d.shot("app-search")
     d.tap(target)
     d.wait_until(lambda: "com.android.settings" in d.resumed(), "the Settings app to open")
     d.sh("input keyevent KEYCODE_HOME")
     d.wait_until(lambda: APP_ID in d.resumed(), "the home button to bring Phone Launcher back")
     time.sleep(1.5)
-    if any(n.pkg == APP_ID and n.cls == "android.widget.EditText" for n in d.dump()):
-        raise Failed("the app list is still open after the home button")
+    d.wait_home(lambda h: h if h.drawer is None else None, "the home screen with the app list closed")
     d.shot("home-after-app")
 
     crashes = d.own_crashes()
     if crashes:
         raise Failed("the launcher crashed during normal use:\n" + crashes[0])
 
-    switch = d.open_switch_screen()
-    d.tap(switch)
-    d.wait_until(lambda: d.default_home() == d.stock_home, "the previous home app to be the default again")
+
+def step_drag(d):
+    home = d.go_home()
+    taken = home.names()
+    first = d.add_from_list(cell_center(home.page, 1, 1), taken)
+    taken.add(first)
+    second = d.add_from_list(cell_center(home.page, 2, 1), taken)
+    home = d.wait_home(lambda h: h if h.page_icon(first) and h.page_icon(second) else None,
+                       "both dragged apps on the page")
+    d.shot("two-apps-added")
+
+    # A tap on an icon starts the app.
+    d.tap(home.page_icon(first))
+    d.wait_until(lambda: APP_ID not in d.resumed(), f"{first} to open after a tap on its icon")
+    home = d.go_home()
+
+    # Move within the page.
+    target = cell_center(home.page, 0, 3)
+    d.drag(home.page_icon(first).center(), target)
+    home = d.wait_home(
+        lambda h: h if h.page_icon(first) is not None and h.page_icon(first).contains(target) else None,
+        f"{first} in the cell it was dragged to")
+
+    # One app dropped onto another makes a folder.
+    d.drag(home.page_icon(second).center(), home.page_icon(first).center())
+    home = d.wait_home(
+        lambda h: h if h.page_icon("Folder") and not h.page_icon(first) and not h.page_icon(second) else None,
+        "a folder in place of the two apps")
+    d.shot("folder-created")
+    d.tap(home.page_icon("Folder"))
+    home = d.wait_home(lambda h: h if len(h.folder_icons()) == 2 else None, "the open folder with both apps")
+    d.shot("folder-open")
+
+    # Out of the folder again. A folder with one app left turns back into that app.
+    target = cell_center(home.page, 2, 0)
+    child = next(n for n in home.folder_icons() if n.desc == second)
+    d.drag(child.center(), target)
+    home = d.wait_home(
+        lambda h: h if h.folder is None and h.page_icon(first) and not h.page_icon("Folder")
+        and h.page_icon(second) is not None and h.page_icon(second).contains(target) else None,
+        "both apps back on the page, without the folder")
+
+    # Dock to page, then page to the freed dock slot.
+    dock_before = home.dock_icons()
+    if dock_before:
+        mover = dock_before[-1]
+        slot = mover.center()
+        target = cell_center(home.page, 3, 1)
+        d.drag(slot, target)
+        home = d.wait_home(
+            lambda h: h if len(h.dock_icons()) == len(dock_before) - 1 and h.page_icon(mover.desc) is not None
+            and h.page_icon(mover.desc).contains(target) else None,
+            f"{mover.desc} moved from the dock to the page")
+        d.drag(home.page_icon(second).center(), slot)
+        home = d.wait_home(
+            lambda h: h if any(n.desc == second for n in h.dock_icons()) and not h.page_icon(second) else None,
+            f"{second} in the dock")
+        d.shot("dock-changed")
+
+    # Dropped on the bar at the top, an icon leaves the home screen. Undo brings it back.
+    spot = home.page_icon(first).center()
+    d.drag(spot, (d.width // 2, home.workspace.box[1] + 60))
+    undo = d.wait_node(lambda n: n.text == "Undo" and n.pkg == APP_ID, "the Undo button after a removal", timeout=6)
+    d.tap(undo)
+    home = d.wait_home(
+        lambda h: h if h.page_icon(first) is not None and h.page_icon(first).contains(spot) else None,
+        f"{first} back in its cell after Undo")
+
+    # The same through the menu of the icon, this time without Undo.
+    d.long_press(home.page_icon(first))
+    remove = d.wait_node(
+        lambda n: n.text == "Remove" and n.pkg == APP_ID, "the entry 'Remove' in the menu of an icon")
+    d.shot("icon-menu")
+    d.tap(remove)
+    d.wait_home(lambda h: h if not h.page_icon(first) and h.has_text("Undo") else None,
+                f"the home screen without {first} and with the Undo bar", timeout=6)
+    d.wait_home(lambda h: h if not h.page_icon(first) and not h.has_text("Undo") else None,
+                "the Undo bar to go away by itself")
+    d.shot("after-drag-and-drop")
+
+    crashes = d.own_crashes()
+    if crashes:
+        raise Failed("the launcher crashed while dragging:\n" + crashes[0])
+
+
+def widget_rows(nodes):
+    """(app, widget, size, node) for every widget row of the picker that is on screen."""
+    rows = []
+    group = "?"
+    scroll = next((n for n in nodes if n.cls == "android.widget.ScrollView" and n.pkg == APP_ID), None)
+    if scroll is None or not scroll.children:
+        return rows
+    for child in scroll.children[0].children:
+        if child.cls == "android.widget.TextView":
+            group = child.text
+        elif child.cls == "android.widget.LinearLayout":
+            texts = [m.text for m in child.walk() if m.cls == "android.widget.TextView" and m.text]
+            if len(texts) >= 2:
+                rows.append((group, texts[0], texts[1], child))
+    return rows
+
+
+def widget_rank(row):
+    """Widgets that need no set-up and do not move come first."""
+    group, label = row[0].lower(), row[1].lower()
+    if "chrome" in group and "search" in label:
+        return 0
+    if "search" in label:
+        return 1
+    if "digital" in label:
+        return 2
+    if "clock" in group and "analog" not in label:
+        return 3
+    return 9
+
+
+def scroll_picker(d, pages):
+    x = d.width // 2
+    for _ in range(pages):
+        d.sh(f"input swipe {x} {int(d.height * 0.75)} {x} {int(d.height * 0.3)} 400")
+        time.sleep(0.8)
+
+
+def step_widget(d):
+    before = len(d.go_home().widgets())
+    d.open_home_menu("Widgets")
+    d.wait_until(lambda: "WidgetPickerActivity" in d.resumed(), "the widget list to open")
+    time.sleep(1)
+    d.shot("widget-list")
+
+    # Read the whole list first, page by page.
+    found = []
+    seen = set()
+    for page in range(10):
+        rows = widget_rows(d.dump())
+        fresh = [row for row in rows if row[:3] not in seen]
+        if page > 0 and not fresh:
+            break
+        for row in fresh:
+            seen.add(row[:3])
+            found.append((row[0], row[1], row[2], page))
+        scroll_picker(d, 1)
+    d.log(f"{len(found)} widgets offered: {[(g, w, s) for g, w, s, _ in found]}")
+    if not found:
+        raise Failed("the widget list is empty")
+    d.sh("input keyevent KEYCODE_BACK")
+
+    candidates = sorted(found, key=widget_rank)[:3]
+    for group, label, size, page in candidates:
+        d.log(f"adding the widget '{label}' of {group} ({size})")
+        d.open_home_menu("Widgets")
+        d.wait_until(lambda: "WidgetPickerActivity" in d.resumed(), "the widget list to open")
+        time.sleep(1)
+        scroll_picker(d, page)
+        row = next((r for r in widget_rows(d.dump()) if r[1] == label and r[2] == size), None)
+        if row is None:
+            d.log("the widget is not on the screen where it was found before")
+            d.sh("input keyevent KEYCODE_BACK")
+            continue
+        d.tap(row[3])
+        deadline = time.time() + 30
+        home = None
+        while time.time() < deadline:
+            nodes = d.dump()
+            allow = next((n for n in nodes if n.pkg != APP_ID and n.cls.endswith("Button")
+                          and n.text.lower() in ("create", "allow", "ok")), None)
+            if allow is not None:
+                d.shot("widget-permission")
+                d.tap(allow)
+                time.sleep(1.5)
+                continue
+            candidate = Home(nodes)
+            if candidate.valid and len(candidate.widgets()) > before:
+                home = candidate
+                break
+            time.sleep(1)
+        if home is not None:
+            break
+        d.log(f"'{label}' did not arrive. In front: {d.resumed()}. On screen: {d.texts(d.dump())}")
+        d.shot("widget-not-added")
+        d.sh("input keyevent KEYCODE_BACK")
+        time.sleep(1)
+    else:
+        raise Failed("none of the tried widgets arrived on the home screen")
+    time.sleep(2)
+    d.shot("widget-added")
+
+    # Touch and hold on the widget opens its menu, and Change size makes it narrower or wider.
+    widget = home.widgets()[0]
+    d.long_press(widget)
+    entry = d.wait_node(lambda n: n.text == "Change size" and n.pkg == APP_ID,
+                        "the entry 'Change size' in the menu of a widget")
+    d.tap(entry)
+    d.wait_node(lambda n: n.desc == "Width +", "the size dialog")
+    buttons = d.dump()
+    change = next((n for n in buttons if n.desc == "Width −" and n.enabled), None) or \
+        next((n for n in buttons if n.desc == "Width +" and n.enabled), None)
+    if change is None:
+        raise Failed("the size dialog offers no change of the width")
+    d.tap(change)
+    d.tap(d.wait_node(lambda n: n.text.lower() == "ok" and n.cls.endswith("Button"), "the OK button"))
+    d.wait_home(
+        lambda h: h if h.widgets() and h.widgets()[0].width() != widget.width() else None,
+        "the widget with its new width")
+    d.shot("widget-resized")
+
+    crashes = d.own_crashes()
+    if crashes:
+        raise Failed("the launcher crashed while a widget was added:\n" + crashes[0])
+
+
+def step_settings(d):
+    before = arrangement(d.go_home())
+    d.open_settings()
+    d.shot("settings")
+    d.tap(d.find_scrolling(lambda n: n.desc == "Columns +", "the plus button for the columns"))
+    time.sleep(1.5)
+    home = d.go_home()
+    d.shot("five-columns")
+    icons = home.page_icons()
+    if not icons:
+        raise Failed("no icon on the page to measure")
+    if any(icon.width() > home.page.width() / 4.5 for icon in icons):
+        raise Failed("the icons did not get narrower with five columns")
+    if [name for name, _ in arrangement(home)["page"]] != [name for name, _ in before["page"]]:
+        raise Failed(f"the grid change lost or added icons: {arrangement(home)} instead of {before}")
+
+    d.open_settings()
+    d.tap(d.find_scrolling(lambda n: n.text == "Bring back an earlier arrangement" and n.pkg == APP_ID,
+                           "the button 'Bring back an earlier arrangement'"))
+    d.tap(d.wait_node(lambda n: n.rid == "android:id/text1" and n.pkg == APP_ID, "the list of earlier arrangements"))
+    d.tap(d.wait_node(lambda n: n.text.lower() == "replace" and n.cls.endswith("Button"), "the button 'Replace'"))
+    time.sleep(2)
+    after = arrangement(d.go_home())
+    d.shot("earlier-arrangement-back")
+    if after != before:
+        raise Failed(f"the earlier arrangement did not come back as it was: {after} instead of {before}")
+
+
+def step_hide(d):
+    home = d.open_drawer()
+    on_home = home.names()
+    names = [n.desc for n in home.drawer_icons()]
+    victim = next((n for n in home.drawer_icons() if n.desc not in on_home and names.count(n.desc) == 1), None)
+    if victim is None:
+        raise Failed("found no app in the list to hide")
+    name = victim.desc
+    d.long_press(victim)
+    entry = d.wait_node(lambda n: n.text == "Hide from app list" and n.pkg == APP_ID,
+                        "the entry 'Hide from app list' in the menu of an app")
+    d.shot("app-list-menu")
+    d.tap(entry)
+    d.wait_home(
+        lambda h: h if h.drawer_icons() and all(n.desc != name for n in h.drawer_icons()) else None,
+        f"the app list without {name}")
+
+    d.open_settings()
+    d.tap(d.find_scrolling(lambda n: n.text == "Hidden apps" and n.pkg == APP_ID, "the row 'Hidden apps'"))
+    d.tap(d.wait_node(lambda n: n.text == name and n.pkg == APP_ID, f"{name} in the list of hidden apps"))
+    d.tap(d.wait_node(lambda n: n.text.lower() == "ok" and n.cls.endswith("Button"), "the OK button"))
+    time.sleep(1)
+    home = d.open_drawer()
+    if all(n.desc != name for n in home.drawer_icons()):
+        raise Failed(f"{name} did not come back to the app list")
+
+
+def step_restart_and_update(d, apk):
+    before = arrangement(d.go_home())
+    d.log(f"arrangement: {before}")
+    if not before["page"] and not before["widgets"]:
+        raise Failed("the page is empty, so there is nothing to compare")
+
+    d.sh(f"am force-stop {APP_ID}")
+    time.sleep(2)
+    after = arrangement(d.go_home())
+    d.shot("after-restart")
+    if after != before:
+        raise Failed(f"the arrangement changed over a restart of the launcher: {after}")
+
+    out = d.adb("install", "-r", apk, timeout=300).decode("utf-8", "replace")
+    if "Success" not in out:
+        raise Failed(f"installing over the running launcher failed: {out.strip()}")
+    time.sleep(3)
+    if APP_ID not in d.default_home():
+        raise Failed(f"after an update the home app is {d.default_home()}")
+    after = arrangement(d.go_home())
+    d.shot("after-update")
+    if after != before:
+        raise Failed(f"the arrangement changed over an update of the launcher: {after}")
+
+
+def step_lock(d):
+    if d.api < 30:
+        # Older versions start a new process for every injected tap, which is too slow for a double tap.
+        raise Skipped("needs Android 11 or newer for a scripted double tap")
+    d.sh(f"settings put secure enabled_accessibility_services {LOCK_SERVICE}")
+    d.sh("settings put secure accessibility_enabled 1")
+    time.sleep(3)
+    d.open_settings()
+    switch = d.find_scrolling(
+        lambda n: n.cls == "android.widget.Switch" and n.text.startswith("Double tap"),
+        "the switch for double tap to lock")
+    if not switch.checked:
+        d.tap(switch)
+        time.sleep(1.5)
+        # The explanation only appears while the service is not running.
+        cancel = next((n for n in d.dump() if n.text.lower() == "cancel" and n.cls.endswith("Button")), None)
+        if cancel is not None:
+            d.log("the settings say the lock service is not running")
+            d.tap(cancel)
+    d.shot("settings-double-tap")
+
+    home = d.go_home()
+    x, y = empty_spot(home)
+    # The two taps have to be between 40 and 300 milliseconds apart. How long the shell takes
+    # between them depends on the machine, so a few different pauses are tried.
+    for attempt, pause in enumerate(("", "sleep 0.05;", "", "sleep 0.1;")):
+        d.sh(f"input tap {x} {y}; {pause} input tap {x} {y}")
+        time.sleep(2.5)
+        if d.asleep():
+            d.log(f"the display went off after double tap number {attempt + 1}")
+            break
+    else:
+        d.log("accessibility: " + d.sh("dumpsys accessibility | grep -i -m 6 phonelauncher"))
+        raise Failed("the double tap did not switch the display off")
+    d.sh("input keyevent KEYCODE_WAKEUP")
+    time.sleep(1)
+    d.sh("wm dismiss-keyguard")
+    time.sleep(2)
+    d.go_home()
 
 
 def step_switch_back_button(d):
@@ -410,6 +1014,17 @@ def step_tile(d):
     d.sh("cmd statusbar collapse")
 
 
+def step_arrangement_kept(d, expected):
+    """After all the switching on and off, the arrangement is still the one the test built."""
+    d.switch_on()
+    d.keep()
+    now = arrangement(d.go_home())
+    d.shot("arrangement-at-the-end")
+    if expected and now != expected[0]:
+        raise Failed(f"the arrangement is {now}, but before the safety steps it was {expected[0]}")
+    d.switch_off()
+
+
 def main():
     apk, out_dir = sys.argv[1], sys.argv[2]
     os.makedirs(out_dir, exist_ok=True)
@@ -417,35 +1032,62 @@ def main():
 
     d.adb("wait-for-device", timeout=300)
     d.api = int(d.sh("getprop ro.build.version.sdk").strip() or 0)
+    # Single touch events from the shell exist from Android 10 on.
+    d.motion_events = d.api >= 29
     size = re.search(r"(\d+)x(\d+)", d.sh("wm size"))
     if size:
         d.width, d.height = int(size.group(1)), int(size.group(2))
     d.log(f"Android API {d.api}, screen {d.width}x{d.height}")
+    d.sh("logcat -G 16M")
     d.sh("input keyevent KEYCODE_WAKEUP")
     d.sh("wm dismiss-keyguard")
     d.sh("input keyevent KEYCODE_HOME")
     time.sleep(5)
     d.shot("stock-home-before")
 
+    kept = []
+
+    def remember_arrangement():
+        kept.append(arrangement(d.go_home()))
+        d.log(f"arrangement before the safety steps: {kept[0]}")
+        layout = d.sh(f"run-as {APP_ID} cat files/layout/layout.json")
+        with open(os.path.join(out_dir, "layout.json"), "w") as handle:
+            handle.write(layout)
+
     steps = [
-        ("Installing changes nothing", lambda: step_install(d, apk)),
-        ("Switch screen opens and shows off", lambda: step_switch_screen(d)),
-        ("Switch on, keep, switch off", lambda: step_on_keep_off(d)),
-        ("App list, search, start an app, home button", lambda: step_home_basics(d)),
-        ("'Switch back' in the question", lambda: step_switch_back_button(d)),
-        ("Three crashes switch the launcher off", lambda: step_crash_guard(d)),
-        ("Three starts without a frame switch the launcher off", lambda: step_startup_guard(d)),
-        ("No answer to the question switches back", lambda: step_unanswered(d)),
-        ("Quick Settings tile switches off", lambda: step_tile(d)),
+        ("Installing changes nothing", lambda: step_install(d, apk), None),
+        ("Switch screen opens and shows off", lambda: step_switch_screen(d), OFF),
+        ("Switch on, keep, switch off", lambda: step_on_keep_off(d), OFF),
+        ("App list, search, start an app, home button", lambda: step_app_list(d), ON),
+        ("Drag and drop: app list, page, folder, dock, remove", lambda: step_drag(d), ON),
+        ("Widget: add, menu, change size", lambda: step_widget(d), ON),
+        ("Settings: grid size, earlier arrangement", lambda: step_settings(d), ON),
+        ("Hide an app and show it again", lambda: step_hide(d), ON),
+        ("Arrangement survives a restart and an update", lambda: step_restart_and_update(d, apk), ON),
+        ("Double tap switches the display off", lambda: step_lock(d), ON),
+        ("Arrangement is on record", remember_arrangement, ON),
+        ("'Switch back' in the question", lambda: step_switch_back_button(d), OFF),
+        ("Three crashes switch the launcher off", lambda: step_crash_guard(d), OFF),
+        ("Three starts without a frame switch the launcher off", lambda: step_startup_guard(d), OFF),
+        ("No answer to the question switches back", lambda: step_unanswered(d), OFF),
+        ("Quick Settings tile switches off", lambda: step_tile(d), OFF),
+        ("Arrangement is unchanged after all of that", lambda: step_arrangement_kept(d, kept), OFF),
     ]
 
     results = []
-    for index, (name, run) in enumerate(steps):
+    for index, (name, run, needs) in enumerate(steps):
         d.log(f"--- {name}")
         try:
+            if needs == ON:
+                d.ensure_on()
+            elif needs == OFF:
+                d.ensure_off()
             run()
             results.append((name, "PASS", ""))
             d.log(f"PASS: {name}")
+        except Skipped as reason:
+            results.append((name, "SKIP", str(reason)))
+            d.log(f"SKIP: {name}: {reason}")
         except Exception as error:  # A failed step must not stop the later ones.
             detail = str(error) if isinstance(error, Failed) else traceback.format_exc()
             results.append((name, "FAIL", detail))
@@ -454,11 +1096,22 @@ def main():
                 d.shot(f"FAIL-step{index + 1}")
                 d.log("on screen: " + d.texts(d.dump()))
                 d.log("resumed: " + d.resumed() + ", default home: " + d.default_home())
+                for crash in d.own_crashes()[:2]:
+                    d.log("crash in the log:\n" + crash)
             except Exception:
                 pass
             if index == 0:
                 break
-            d.force_off()
+            # Back to a known state: whatever is open goes away, failure markers too.
+            d.marker("crash_on_start", False)
+            d.marker("kill_on_start", False)
+            d.sh("input keyevent KEYCODE_WAKEUP")
+            d.sh("wm dismiss-keyguard")
+            d.sh("input keyevent KEYCODE_BACK")
+            d.sh("input keyevent KEYCODE_BACK")
+            d.sh("input keyevent KEYCODE_HOME")
+            time.sleep(2)
+            d.dismiss_crash_dialog()
 
     with open(os.path.join(out_dir, "logcat.txt"), "wb") as handle:
         handle.write(d.adb("logcat", "-d", "-v", "threadtime", timeout=120))
@@ -468,15 +1121,15 @@ def main():
         summary.append(f"{status}  {name}")
         if detail:
             summary.append("      " + detail.replace("\n", "\n      "))
-    not_run = [name for name, _ in steps[len(results):]]
+    not_run = [name for name, _, _ in steps[len(results):]]
     for name in not_run:
-        summary.append(f"SKIP  {name}")
+        summary.append(f"NOT RUN  {name}")
     text = "\n".join(summary)
     print("\n===== SUMMARY =====\n" + text, flush=True)
     with open(os.path.join(out_dir, "summary.txt"), "w") as handle:
         handle.write(text + "\n\n" + "\n".join(d.log_lines) + "\n")
 
-    failed = [name for name, status, _ in results if status != "PASS"]
+    failed = [name for name, status, _ in results if status == "FAIL"]
     sys.exit(1 if failed or not_run else 0)
 
 

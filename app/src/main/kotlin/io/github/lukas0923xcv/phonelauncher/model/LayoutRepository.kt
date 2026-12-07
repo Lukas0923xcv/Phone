@@ -42,6 +42,11 @@ class LayoutRepository(context: Context) {
         isFresh = false
     }
 
+    /** Sets the arrangement as it is now aside, so that an import or a grid change can be taken back. */
+    fun keepPrevious() {
+        store.keepPrevious(LayoutJson.encode(layout), System.currentTimeMillis())
+    }
+
     /** Replaces the whole arrangement, used by import. The object stays the same so nobody holds a stale one. */
     fun replaceWith(other: HomeLayout) {
         layout.items.clear()

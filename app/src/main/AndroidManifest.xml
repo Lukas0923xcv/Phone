@@ -13,6 +13,7 @@
         android:name=".LauncherApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -20,10 +21,15 @@
         android:theme="@style/Theme.PhoneLauncher"
         tools:targetApi="31">
 
-        <!-- The screen behind the app icon: the on/off switch. -->
+        <!--
+            The screen behind the app icon: the on/off switch. singleTop: the app icon, the
+            home screen menu and the Quick Settings tile all end up on the one switch screen
+            instead of stacking a new copy on top of it.
+        -->
         <activity
             android:name=".safety.SwitchActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -33,7 +39,28 @@
         <activity
             android:name=".settings.SettingsActivity"
             android:exported="false"
-            android:label="@string/open_launcher_settings" />
+            android:label="@string/open_launcher_settings"
+            android:launchMode="singleTop" />
+
+        <activity
+            android:name=".widgets.WidgetPickerActivity"
+            android:exported="false"
+            android:label="@string/widgets" />
+
+        <!--
+            Android opens this when another app asks to put a shortcut or widget on
+            the home screen. It only sends such requests to the current home app.
+        -->
+        <activity
+            android:name=".home.PinItemActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@style/Theme.PhoneLauncher.Dialog">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+                <action android:name="android.content.pm.action.CONFIRM_PIN_APPWIDGET" />
+            </intent-filter>
+        </activity>
 
         <!-- The home screen itself. Android can only reach it through HomeAlias below. -->
         <activity
@@ -79,6 +106,23 @@
             <meta-data
                 android:name="android.service.quicksettings.TOGGLEABLE_TILE"
                 android:value="true" />
+        </service>
+
+        <!--
+            Double tap to lock. Off until the user switches it on in Android's
+            accessibility settings. See res/xml/lock_service.xml for what it may do.
+        -->
+        <service
+            android:name=".home.LockService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/lock_service" />
         </service>
 
     </application>

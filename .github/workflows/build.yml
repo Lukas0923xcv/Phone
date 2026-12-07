@@ -88,11 +88,12 @@ jobs:
   emulator:
     name: Emulator test (Android API ${{ matrix.api-level }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        api-level: [36]
+        # Android 8.0, 10, 13, 14 and 16.
+        api-level: [26, 29, 33, 34, 36]
 
     steps:
       - name: Checkout repository
