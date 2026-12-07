@@ -5,8 +5,9 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +28,8 @@ import io.github.lukas0923xcv.phonelauncher.ui.SystemBars
 import io.github.lukas0923xcv.phonelauncher.ui.dp
 import io.github.lukas0923xcv.phonelauncher.ui.isNightMode
 import java.util.concurrent.Executors
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Lists every widget the installed apps offer, grouped by app. A tap picks one and returns it to the home screen. */
 class WidgetPickerActivity : Activity() {
@@ -133,15 +136,12 @@ class WidgetPickerActivity : Activity() {
 
         val preview = ImageView(this)
         preview.scaleType = ImageView.ScaleType.FIT_CENTER
-        row.addView(preview, LinearLayout.LayoutParams(dp(96), dp(72)))
-        val density = resources.displayMetrics.densityDpi
+        val previewWidth = dp(96)
+        val previewHeight = dp(72)
+        row.addView(preview, LinearLayout.LayoutParams(previewWidth, previewHeight))
         previews.execute {
-            val drawable: Drawable? = try {
-                entry.info.loadPreviewImage(this, density) ?: entry.info.loadIcon(this, density)
-            } catch (e: Exception) {
-                null
-            }
-            main.post { if (!isDestroyed) preview.setImageDrawable(drawable) }
+            val bitmap = previewBitmap(entry.info, previewWidth, previewHeight)
+            main.post { if (!isDestroyed) preview.setImageBitmap(bitmap) }
         }
 
         val texts = LinearLayout(this)
@@ -172,6 +172,34 @@ class WidgetPickerActivity : Activity() {
             finish()
         }
         return row
+    }
+
+    /**
+     * The preview picture of a widget, drawn in the size the row shows it. Apps ship these
+     * pictures in any size, and this screen has one row for every widget on the phone. Kept
+     * as they come, they can use up the memory of the process the home screen runs in.
+     */
+    private fun previewBitmap(info: AppWidgetProviderInfo, maxWidth: Int, maxHeight: Int): Bitmap? = try {
+        val density = resources.displayMetrics.densityDpi
+        val drawable = info.loadPreviewImage(this, density) ?: info.loadIcon(this, density)
+        if (drawable == null) {
+            null
+        } else {
+            val width = drawable.intrinsicWidth
+            val height = drawable.intrinsicHeight
+            val fits = width > 0 && height > 0
+            val scale = if (fits) min(maxWidth.toFloat() / width, maxHeight.toFloat() / height) else 1f
+            val w = if (fits) (width * scale).roundToInt().coerceIn(1, maxWidth) else maxWidth
+            val h = if (fits) (height * scale).roundToInt().coerceIn(1, maxHeight) else maxHeight
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            drawable.setBounds(0, 0, w, h)
+            drawable.draw(Canvas(bitmap))
+            bitmap
+        }
+    } catch (e: Throwable) {
+        // The app's resources cannot be read, or its picture is too large for the memory that
+        // is left. The row then has no picture. An error here must not take the launcher down.
+        null
     }
 
     companion object {

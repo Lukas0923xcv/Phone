@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.view.View
 import io.github.lukas0923xcv.phonelauncher.ui.dp
+import kotlin.math.min
 
 /** One dot per home screen page, the current one brighter. Hidden while there is a single page. */
 class PageIndicator(context: Context) : View(context) {
@@ -28,8 +29,10 @@ class PageIndicator(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (pages < 2) return
-        val radius = dp(3).toFloat()
-        val step = dp(14).toFloat()
+        // Pages can outnumber what fits side by side: after a smaller grid was chosen, or with
+        // a loaded arrangement. The dots then move together and shrink, and stay on the screen.
+        val step = min(dp(14).toFloat(), width.toFloat() / pages)
+        val radius = min(dp(3).toFloat(), step * 0.3f)
         var x = width / 2f - step * (pages - 1) / 2f
         val y = height / 2f
         for (i in 0 until pages) {

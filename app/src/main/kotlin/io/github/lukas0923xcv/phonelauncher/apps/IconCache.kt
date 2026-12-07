@@ -36,14 +36,18 @@ class IconCache(context: Context) {
     /** Callbacks waiting for an icon that is being rendered. */
     private val waiting = HashMap<String, ArrayList<(Bitmap) -> Unit>>()
 
-    /** Goes up on every [clear], so that results rendered with old settings are not cached. */
+    /** Icons that are being rendered for an app that was updated in the meantime. */
+    private val outdated = HashSet<String>()
+
+    /** Goes up on every [clear]. An icon rendered with old settings is rendered again and not handed out. */
+    @Volatile
     private var generation = 0
 
-    @Volatile
-    private var pack: IconPack? = null
+    private class LoadedPack(val name: String?, val generation: Int, val pack: IconPack?)
 
     @Volatile
-    private var packResolved = false
+    private var loadedPack: LoadedPack? = null
+    private val packLock = Any()
 
     val iconSizePx: Int
         get() = context.dp(context.launcherApp.prefs.iconSizeDp)
@@ -51,7 +55,6 @@ class IconCache(context: Context) {
     /** Forgets every icon, for a new icon size, icon pack or changed apps. */
     fun clear() {
         generation++
-        packResolved = false
         cache.evictAll()
     }
 
@@ -71,8 +74,12 @@ class IconCache(context: Context) {
 
     /** Forgets the icons of one app, after it was updated. */
     fun forgetPackage(packageName: String) {
+        val ofPackage = { key: String -> key.startsWith("$packageName/") || key.startsWith("shortcut:$packageName/") }
         for (key in cache.snapshot().keys) {
-            if (key.startsWith("$packageName/") || key.startsWith("shortcut:$packageName/")) cache.remove(key)
+            if (ofPackage(key)) cache.remove(key)
+        }
+        for (key in waiting.keys) {
+            if (ofPackage(key)) outdated.add(key)
         }
     }
 
@@ -85,8 +92,7 @@ class IconCache(context: Context) {
             onReady(cached)
             return
         }
-        val size = iconSizePx
-        enqueue(key, onReady) { renderApp(entry, size) }
+        enqueue(key, onReady) { size -> renderApp(entry, size) }
     }
 
     fun loadShortcut(item: ShortcutItem, user: UserHandle?, onReady: (Bitmap) -> Unit) {
@@ -96,8 +102,7 @@ class IconCache(context: Context) {
             onReady(cached)
             return
         }
-        val size = iconSizePx
-        enqueue(key, onReady) { renderShortcut(item, user, size) }
+        enqueue(key, onReady) { size -> renderShortcut(item, user, size) }
     }
 
     /** A plain placeholder in the current icon size, for apps that are missing. */
@@ -109,40 +114,56 @@ class IconCache(context: Context) {
         return bitmap
     }
 
-    private fun enqueue(key: String, onReady: (Bitmap) -> Unit, render: () -> Bitmap?) {
+    private fun enqueue(key: String, onReady: (Bitmap) -> Unit, render: (size: Int) -> Bitmap?) {
         val queue = waiting[key]
         if (queue != null) {
             queue.add(onReady)
             return
         }
         waiting[key] = arrayListOf(onReady)
+        start(key, render)
+    }
+
+    private fun start(key: String, render: (size: Int) -> Bitmap?) {
         val startedIn = generation
+        val size = iconSizePx
         workers.execute {
             val bitmap = try {
-                render()
+                render(size)
             } catch (e: Throwable) {
                 null
             }
             main.post {
+                val appUpdated = outdated.remove(key)
+                if (startedIn != generation || appUpdated) {
+                    // The icon size, the icon pack or the app itself changed while this icon was
+                    // rendered. Callbacks may have joined since, and all of them get the new one.
+                    start(key, render)
+                    return@post
+                }
                 val callbacks = waiting.remove(key) ?: return@post
                 val result = bitmap ?: placeholder()
-                if (bitmap != null && startedIn == generation) cache.put(key, bitmap)
+                if (bitmap != null) cache.put(key, bitmap)
                 for (callback in callbacks) callback(result)
             }
         }
     }
 
+    /**
+     * The icon pack of the setting, for the worker threads. It is read again after every
+     * [clear], and a pack that was read while the setting changed is not kept.
+     */
     private fun currentPack(): IconPack? {
-        if (!packResolved) {
-            synchronized(this) {
-                if (!packResolved) {
-                    val name = context.launcherApp.prefs.iconPack
-                    pack = if (name == null) null else IconPack.load(context, name)
-                    packResolved = true
-                }
-            }
+        val name = context.launcherApp.prefs.iconPack
+        val wanted = generation
+        loadedPack?.let { if (it.name == name && it.generation == wanted) return it.pack }
+        // One worker reads the pack. The other one waits here and then finds it.
+        synchronized(packLock) {
+            loadedPack?.let { if (it.name == name && it.generation == wanted) return it.pack }
+            val pack = if (name == null) null else IconPack.load(context, name)
+            loadedPack = LoadedPack(name, wanted, pack)
+            return pack
         }
-        return pack
     }
 
     private fun renderApp(entry: AppEntry, size: Int): Bitmap {
