@@ -73,22 +73,41 @@ object SystemBars {
         }
     }
 
-    /** The space taken by status bar, navigation bar and display cutout on each side. */
+    /**
+     * The insets as the window received them. Before Android 11 the top view of a window takes
+     * the stable insets out of what it hands to its children, so a listener further down reads
+     * zeros there. The root insets of an attached view still have them.
+     */
+    private fun asReceived(view: View, insets: WindowInsets): WindowInsets =
+        if (Build.VERSION.SDK_INT >= 30) insets else view.rootWindowInsets ?: insets
+
+    /**
+     * The space taken by status bar, navigation bar and display cutout on each side.
+     * [insets] are the ones a listener on [view] was called with.
+     */
     @Suppress("DEPRECATION")
-    fun systemInsets(insets: WindowInsets): Rect {
+    fun systemInsets(view: View, insets: WindowInsets): Rect {
         if (Build.VERSION.SDK_INT >= 30) {
             val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             return Rect(i.left, i.top, i.right, i.bottom)
         }
         // The stable insets leave out the keyboard, which older versions fold into the bottom inset.
-        return Rect(insets.stableInsetLeft, insets.stableInsetTop, insets.stableInsetRight, insets.stableInsetBottom)
+        val all = asReceived(view, insets)
+        val cutout = if (Build.VERSION.SDK_INT >= 28) all.displayCutout else null
+        return Rect(
+            maxOf(all.stableInsetLeft, cutout?.safeInsetLeft ?: 0),
+            maxOf(all.stableInsetTop, cutout?.safeInsetTop ?: 0),
+            maxOf(all.stableInsetRight, cutout?.safeInsetRight ?: 0),
+            maxOf(all.stableInsetBottom, cutout?.safeInsetBottom ?: 0),
+        )
     }
 
-    /** Height of the on-screen keyboard, 0 when hidden. */
+    /** How far the on-screen keyboard reaches up from the bottom of the window, 0 when hidden. */
     @Suppress("DEPRECATION")
-    fun keyboardHeight(insets: WindowInsets): Int {
+    fun keyboardHeight(view: View, insets: WindowInsets): Int {
         if (Build.VERSION.SDK_INT >= 30) return insets.getInsets(WindowInsets.Type.ime()).bottom
-        return (insets.systemWindowInsetBottom - insets.stableInsetBottom).coerceAtLeast(0)
+        val all = asReceived(view, insets)
+        return if (all.systemWindowInsetBottom > all.stableInsetBottom) all.systemWindowInsetBottom else 0
     }
 
     /**
@@ -102,7 +121,7 @@ object SystemBars {
         val right = view.paddingRight
         val bottom = view.paddingBottom
         view.setOnApplyWindowInsetsListener { v, insets ->
-            val bars = systemInsets(insets)
+            val bars = systemInsets(v, insets)
             v.setPadding(left + bars.left, top + bars.top, right + bars.right, bottom + bars.bottom)
             insets
         }

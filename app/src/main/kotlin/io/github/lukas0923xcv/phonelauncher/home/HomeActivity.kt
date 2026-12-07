@@ -145,9 +145,9 @@ class HomeActivity :
         drag = DragController(dragLayer, this)
         dragLayer.setOnDragListener(drag)
         setContentView(dragLayer)
-        dragLayer.setOnApplyWindowInsetsListener { _, insets ->
-            bars.set(SystemBars.systemInsets(insets))
-            keyboard = SystemBars.keyboardHeight(insets)
+        dragLayer.setOnApplyWindowInsetsListener { view, insets ->
+            bars.set(SystemBars.systemInsets(view, insets))
+            keyboard = SystemBars.keyboardHeight(view, insets)
             applyInsets()
             insets
         }

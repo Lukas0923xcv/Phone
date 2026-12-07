@@ -141,6 +141,30 @@ class Home:
         return any(n.text == text for n in self.nodes)
 
 
+def bar_problems(home, height, density, three_buttons):
+    """Says which parts of the home screen lie under the status bar or the navigation bar.
+
+    The limits are the smallest sizes Android gives those bars: 24 dp for the status bar,
+    48 dp for a navigation bar with three buttons and 16 dp for the handle of the gestures.
+    """
+    def pixels(dp):
+        return int(dp * density / 160 + 0.5)
+
+    top, bottom = pixels(24), height - pixels(48 if three_buttons else 16)
+    parts = [("the pages", home.workspace), ("the dock", home.dock)]
+    if home.drawer is not None:
+        parts += [("the search field of the app list", n) for n in home.drawer.walk()
+                  if n.cls == "android.widget.EditText"]
+        parts += [("the app list", n) for n in home.drawer.walk() if n.cls == "android.widget.GridView"]
+    problems = []
+    for name, node in parts:
+        if node.box[1] < top:
+            problems.append(f"{name} start at y={node.box[1]}, inside the status bar (the first {top} pixels)")
+        if node.box[3] > bottom:
+            problems.append(f"{name} end at y={node.box[3]}, inside the navigation bar (from y={bottom})")
+    return problems
+
+
 def cell_center(page, col, row, columns=COLUMNS, rows=ROWS):
     left, top, right, bottom = page.box
     return (int(left + (col + 0.5) * (right - left) / columns), int(top + (row + 0.5) * (bottom - top) / rows))
@@ -836,6 +860,14 @@ def step_app_list(d):
         raise Failed("the app list shows fewer than five apps")
 
     search = next(n for n in home.drawer.walk() if n.cls == "android.widget.EditText")
+    # Before Android 10 there are always three buttons. Later the setting says which bar is in use.
+    mode = "0" if d.api < 29 else d.sh("settings get secure navigation_mode").strip()
+    d.log(f"pages {home.workspace.box}, dock {home.dock.box}, search field {search.box}, "
+          f"screen {d.width}x{d.height}, navigation mode {mode}")
+    problems = bar_problems(home, d.height, d.density, three_buttons=mode == "0")
+    if problems:
+        raise Failed("the home screen runs under the system bars: " + "; ".join(problems))
+
     d.tap(search)
     time.sleep(1.5)
     d.sh("input text sett")
