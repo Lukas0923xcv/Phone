@@ -53,6 +53,28 @@ class SafetyState(context: Context) {
             prefs.edit().putBoolean(KEY_HOME_SEEN, value).commit()
         }
 
+    /**
+     * The Quick Settings tile asks for the launcher to be switched on. Android's question can
+     * only be shown by an activity, so the tile leaves the request here and opens the switch
+     * screen, which takes it. The request sits in this app's private storage, where no other
+     * app can put one.
+     */
+    fun requestSwitchOn(now: Long) {
+        prefs.edit().putLong(KEY_SWITCH_ON_REQUEST, now).commit()
+    }
+
+    fun cancelSwitchOnRequest() {
+        if (prefs.contains(KEY_SWITCH_ON_REQUEST)) prefs.edit().remove(KEY_SWITCH_ON_REQUEST).commit()
+    }
+
+    /** Whether the tile has just asked. The request is used up by this call, whatever the answer. */
+    fun takeSwitchOnRequest(now: Long): Boolean {
+        val askedAt = prefs.getLong(KEY_SWITCH_ON_REQUEST, 0)
+        if (askedAt == 0L) return false
+        prefs.edit().remove(KEY_SWITCH_ON_REQUEST).commit()
+        return CrashGuardLogic.isRequestFresh(askedAt, now)
+    }
+
     /** When the user last switched the launcher on. Failures before that moment no longer count. */
     val switchedOnAt: Long
         get() = prefs.getLong(KEY_SWITCHED_ON_AT, 0)
@@ -102,6 +124,7 @@ class SafetyState(context: Context) {
         private const val KEY_AUTO_OFF_REASON = "auto_off_reason"
         private const val KEY_AUTO_OFF_AT = "auto_off_at"
         private const val KEY_SWITCHED_ON_AT = "switched_on_at"
+        private const val KEY_SWITCH_ON_REQUEST = "switch_on_request"
         private const val MAX_TRACE_LENGTH = 12_000
     }
 }

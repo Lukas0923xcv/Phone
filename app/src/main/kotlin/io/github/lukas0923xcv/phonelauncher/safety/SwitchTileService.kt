@@ -39,17 +39,22 @@ class SwitchTileService : TileService() {
             }
         } else {
             // Switching on needs Android's confirmation dialog, which only an activity can show.
-            launch(
+            // The switch screen is told through this app's own storage. An extra on the intent
+            // would work for every app that starts that screen, and not only for this tile.
+            val state = SafetyState(this)
+            state.requestSwitchOn(System.currentTimeMillis())
+            val opened = launch(
                 Intent(this, SwitchActivity::class.java)
-                    .putExtra(SwitchActivity.EXTRA_TURN_ON, true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             )
+            if (!opened) state.cancelSwitchOnRequest()
         }
     }
 
+    /** Opens a screen and closes the panel. False when Android refused to open it. */
     @SuppressLint("StartActivityAndCollapseDeprecated")
     @Suppress("DEPRECATION")
-    private fun launch(intent: Intent) {
+    private fun launch(intent: Intent): Boolean =
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 val pending = PendingIntent.getActivity(
@@ -59,10 +64,11 @@ class SwitchTileService : TileService() {
             } else {
                 startActivityAndCollapse(intent)
             }
+            true
         } catch (e: Exception) {
-            // The panel stays open. The switch itself has already been applied.
+            // The panel stays open.
+            false
         }
-    }
 
     private fun updateTile() {
         val tile = qsTile ?: return

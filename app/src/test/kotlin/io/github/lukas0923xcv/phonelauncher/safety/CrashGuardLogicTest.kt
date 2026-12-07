@@ -76,4 +76,18 @@ class CrashGuardLogicTest {
         val exits = listOf(now, now + 1000, now + 2000)
         assertFalse(CrashGuardLogic.tooManyBadExits(exits, now - 1, now + 6 * minute))
     }
+
+    @Test
+    fun `a tap on the tile counts for a short while`() {
+        assertTrue(CrashGuardLogic.isRequestFresh(now, now))
+        assertTrue(CrashGuardLogic.isRequestFresh(now, now + CrashGuardLogic.SWITCH_ON_REQUEST_MS))
+        assertFalse(CrashGuardLogic.isRequestFresh(now, now + CrashGuardLogic.SWITCH_ON_REQUEST_MS + 1))
+        assertFalse(CrashGuardLogic.isRequestFresh(now, now + minute))
+    }
+
+    @Test
+    fun `a tap on the tile from the future does not count`() {
+        assertFalse(CrashGuardLogic.isRequestFresh(now + 1, now))
+        assertFalse(CrashGuardLogic.isRequestFresh(Long.MAX_VALUE, now))
+    }
 }

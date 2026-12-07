@@ -63,13 +63,6 @@ class SwitchActivity : Activity() {
         switchingOn = savedInstanceState?.getBoolean(STATE_SWITCHING_ON) ?: false
         SystemBars.goEdgeToEdge(window, lightBars = !isNightMode())
         setContentView(buildContent())
-        if (savedInstanceState == null) handleIntent(intent)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -80,25 +73,35 @@ class SwitchActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // A tap on the Quick Settings tile. It is acted on here and not in onCreate: Android
+        // runs this method once more before a screen opened from onCreate covers this one, and
+        // the check below would then find the launcher not chosen and give the attempt up.
+        val asked = state.takeSwitchOnRequest(System.currentTimeMillis())
         if (awaitingHomeSettings) {
             awaitingHomeSettings = false
             // Back from Android's settings. Without this launcher chosen there, the off state is restored.
-            if (HomeSwitch.isDefaultHome(this)) onSwitchedOn() else abandonSwitchOn()
-            return
+            when {
+                HomeSwitch.isDefaultHome(this) -> {
+                    onSwitchedOn()
+                    return
+                }
+                // The home screen has been in front since, so the launcher was chosen back then
+                // and this screen was only left behind. What happened later is no cancelled attempt.
+                // A new tap on the tile starts over below.
+                state.homeSeenSinceSwitchOn || asked -> switchingOn = false
+                else -> {
+                    abandonSwitchOn()
+                    return
+                }
+            }
         }
-        refresh()
+        if (asked && !HomeSwitch.isOn(this)) turnOn()
+        if (!isFinishing) refresh()
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
-    }
-
-    private fun handleIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_TURN_ON, false) == true) {
-            intent.removeExtra(EXTRA_TURN_ON)
-            if (!HomeSwitch.isOn(this)) turnOn()
-        }
     }
 
     // Switching
@@ -427,7 +430,6 @@ class SwitchActivity : Activity() {
     }
 
     companion object {
-        const val EXTRA_TURN_ON = "turn_on"
         private const val STATE_AWAITING_SETTINGS = "awaiting_settings"
         private const val STATE_SWITCHING_ON = "switching_on"
         private const val REQUEST_ROLE = 1

@@ -1,6 +1,6 @@
 package io.github.lukas0923xcv.phonelauncher.safety
 
-/** The counting rules of the crash guard, free of Android classes so they can be unit tested. */
+/** The counting and timing rules of the safety net, free of Android classes so they can be unit tested. */
 object CrashGuardLogic {
 
     /**
@@ -30,6 +30,16 @@ object CrashGuardLogic {
      */
     fun tooManyBadExits(badExitTimes: List<Long>, switchedOnAt: Long, now: Long): Boolean =
         badExitTimes.count { it > switchedOnAt && it <= now && now - it <= WINDOW_MS } >= MAX_CRASHES
+
+    /**
+     * How long a tap on the Quick Settings tile stays valid. The switch screen normally takes
+     * the request within a second. If it never comes up, a later visit to it must not switch
+     * the launcher on out of the blue.
+     */
+    const val SWITCH_ON_REQUEST_MS = 30_000L
+
+    /** A request from the future does not count: the clock was set back, and its real age is unknown. */
+    fun isRequestFresh(askedAt: Long, now: Long): Boolean = askedAt in (now - SWITCH_ON_REQUEST_MS)..now
 
     fun parseTimes(text: String?): List<Long> =
         text.orEmpty().split(',').mapNotNull { it.trim().toLongOrNull() }
