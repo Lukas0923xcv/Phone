@@ -157,9 +157,11 @@ Nine are about the safety switch: installing changes nothing, the switch screen 
 
 The other nine are about the home screen: the app list with search and the home button, drag and drop between the app list, pages, a folder, the dock and the bar that removes icons, a widget with its menu and a new size, the grid size with a return to the earlier arrangement, hiding an app, a restart and an update over the installed app, double tap to lock, and two steps that record the arrangement before the safety steps and compare it at the end.
 
+The app list step also measures three things: the pages, the dock and the app list keep clear of the status bar and the navigation bar, the open app list covers the home screen completely, and the status bar stays readable above it.
+
 GitHub Actions runs the test on every push, on Google's emulator images (`google_apis`, x86_64, Pixel 6 profile): with the debug build on Android 8.0, 10, 13, 14 and 16, and with the release build on Android 14. That release build is signed in its job with a key that is created there and thrown away, and the key takes the same path through base64 as the real one. The screenshots and the device log of every job are attached to the workflow run as artifacts (`smoke-api26` to `smoke-api36` and `smoke-release`).
 
-Results of 07.12.2026 for commit `ec0e133` (workflow run 47804312440). Every later commit has its own run on the Actions page of the repository.
+Results of 07.12.2026 for commit `6252e10` (workflow run 47814390200), before the two colour measurements were added. Every later commit has its own run on the Actions page of the repository.
 
 | Emulator | Build | Passed | Skipped | Failed |
 |---|---|---|---|---|
@@ -176,7 +178,7 @@ Not tested as of that date:
 
 - A real phone. The emulators run Google's Android with Pixel Launcher as the previous home screen. Samsung's One UI and Nothing OS bring their own home apps and settings pages.
 - Android 9, 11, 12 and 15.
-- The German texts on a screen. The emulators run in English.
+- The German texts and the dark design on a screen. The emulators run in English and in the light design.
 - Icon packs on a device. The reader for `appfilter.xml` has unit tests.
 - Requests from other apps to add a shortcut or a widget.
 - Saving the arrangement to a file and loading it through Android's file picker. The file format has unit tests.
