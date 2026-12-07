@@ -36,7 +36,8 @@ class AppDrawer(context: Context) : LinearLayout(context) {
     interface Host {
         fun onDrawerAppClicked(entry: AppEntry, view: IconView)
         fun onDrawerAppLongPressed(entry: AppEntry, view: IconView)
-        fun onDrawerClosed()
+        /** The list has started to open or to close. [isOpen] already has the new value. */
+        fun onDrawerOpenChanged()
     }
 
     var host: Host? = null
@@ -64,7 +65,9 @@ class AppDrawer(context: Context) : LinearLayout(context) {
         visibility = GONE
         // Keeps touches from reaching the home screen underneath.
         isClickable = true
-        setBackgroundColor((context.getColor(R.color.surface) and 0x00FFFFFF) or 0xF2000000.toInt())
+        // Opaque: icons, widgets and labels of the home screen underneath would otherwise show
+        // through as faint shapes between the apps of the list.
+        setBackgroundColor(context.getColor(R.color.surface))
 
         search = PlainEditText(context).apply {
             setHint(R.string.search_apps)
@@ -140,6 +143,7 @@ class AppDrawer(context: Context) : LinearLayout(context) {
     fun open(showKeyboard: Boolean) {
         if (isOpen) return
         isOpen = true
+        host?.onDrawerOpenChanged()
         search.setText("")
         grid.setSelection(0)
         visibility = VISIBLE
@@ -155,12 +159,12 @@ class AppDrawer(context: Context) : LinearLayout(context) {
     fun close(animate: Boolean = true) {
         if (!isOpen) return
         isOpen = false
+        host?.onDrawerOpenChanged()
         inputMethods()?.hideSoftInputFromWindow(windowToken, 0)
         search.clearFocus()
         val finish = Runnable {
             visibility = GONE
             translationY = 0f
-            host?.onDrawerClosed()
         }
         if (animate && height > 0) {
             animate().translationY(height.toFloat()).setDuration(180).setInterpolator(DecelerateInterpolator())

@@ -59,6 +59,7 @@ import io.github.lukas0923xcv.phonelauncher.settings.SettingsActivity
 import io.github.lukas0923xcv.phonelauncher.ui.PlainEditText
 import io.github.lukas0923xcv.phonelauncher.ui.SystemBars
 import io.github.lukas0923xcv.phonelauncher.ui.dp
+import io.github.lukas0923xcv.phonelauncher.ui.isNightMode
 import io.github.lukas0923xcv.phonelauncher.ui.stepperRow
 import io.github.lukas0923xcv.phonelauncher.widgets.WidgetController
 import io.github.lukas0923xcv.phonelauncher.widgets.WidgetHostView
@@ -357,7 +358,16 @@ class HomeActivity :
             }
         }
         darkText = supportsDarkText
-        SystemBars.setLightBars(window, darkText)
+        applyBarTone()
+    }
+
+    /**
+     * Dark status bar icons where the background behind them is light. That background is the
+     * wallpaper, or the app list while it covers the wallpaper.
+     */
+    private fun applyBarTone() {
+        val lightBackground = if (drawer.isOpen) !isNightMode() else darkText
+        SystemBars.setLightBars(window, lightBackground)
     }
 
     /** Applies icon size, label and colour settings and rebuilds the screen from the layout. */
@@ -934,7 +944,7 @@ class HomeActivity :
         showMenu(actions, view)
     }
 
-    override fun onDrawerClosed() {}
+    override fun onDrawerOpenChanged() = applyBarTone()
 
     private fun addAppToHome(entry: AppEntry) {
         val item = AppItem(entry.component.packageName, entry.component.className, entry.userSerial, entry.label)

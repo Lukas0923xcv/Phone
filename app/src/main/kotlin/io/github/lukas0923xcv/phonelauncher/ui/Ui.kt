@@ -91,7 +91,11 @@ object SystemBars {
         return (insets.systemWindowInsetBottom - insets.stableInsetBottom).coerceAtLeast(0)
     }
 
-    /** Keeps the view's content clear of the system bars by adding them to its padding. */
+    /**
+     * Keeps the view's content clear of the system bars by adding them to its padding. A list
+     * padded this way keeps clipping to its padding: scrolled under the bars, its text would run
+     * through the clock and through the buttons of a three-button navigation bar.
+     */
     fun padForSystemBars(view: View) {
         val left = view.paddingLeft
         val top = view.paddingTop

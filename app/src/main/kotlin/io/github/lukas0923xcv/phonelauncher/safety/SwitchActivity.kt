@@ -361,7 +361,6 @@ class SwitchActivity : Activity() {
 
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            clipToPadding = false
             addView(column, MATCH_PARENT, WRAP_CONTENT)
         }
         SystemBars.padForSystemBars(scroll)

@@ -75,7 +75,6 @@ class WidgetPickerActivity : Activity() {
         }
 
         val scroll = ScrollView(this)
-        scroll.clipToPadding = false
         scroll.addView(column, MATCH_PARENT, WRAP_CONTENT)
         SystemBars.padForSystemBars(scroll)
         setContentView(scroll)
