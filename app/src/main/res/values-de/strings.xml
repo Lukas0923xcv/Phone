@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Switch screen -->
+    <string name="switch_title">Phone Launcher als Startbildschirm verwenden</string>
+    <string name="switch_status_on">Phone Launcher ist dein Startbildschirm.</string>
+    <string name="switch_status_off">Phone Launcher ist aus. Dein Startbildschirm ist %1$s.</string>
+    <string name="switch_status_off_unknown">Phone Launcher ist aus.</string>
+    <string name="switch_explanation">Einschalten ändert nur, welche App sich beim Drücken der Home-Taste öffnet. Deine Apps, deine Dateien und dein bisheriger Startbildschirm mit seiner Anordnung bleiben, wie sie sind. Ausschalten bringt den bisherigen Startbildschirm zurück.</string>
+    <string name="switch_no_other_home">Auf diesem Telefon gibt es keine andere Startbildschirm-App, darum bleibt Phone Launcher eingeschaltet.</string>
+    <string name="switch_role_not_asked">Android hat seine Frage diesmal nicht angezeigt. Du kannst Phone Launcher in den Android-Einstellungen unter «Standard-Start-App» auswählen.</string>
+    <string name="open_settings">Einstellungen öffnen</string>
+    <string name="switch_choose_in_settings">Wähle Phone Launcher in der Liste und komm dann zurück.</string>
+    <string name="auto_off_crashes">Phone Launcher hat sich am %1$s selbst ausgeschaltet, nachdem er innerhalb von fünf Minuten %2$d Mal abgestürzt ist. Dein bisheriger Startbildschirm ist wieder aktiv.</string>
+    <string name="auto_off_startup">Phone Launcher hat sich am %1$s selbst ausgeschaltet, nachdem er %2$d Mal hintereinander nicht bis zur Anzeige gekommen ist. Dein bisheriger Startbildschirm ist wieder aktiv.</string>
+    <string name="auto_off_not_confirmed">Phone Launcher hat sich am %1$s selbst ausgeschaltet, weil innerhalb von %2$d Sekunden niemand bestätigt hat, dass er funktioniert. Dein bisheriger Startbildschirm ist wieder aktiv.</string>
+    <string name="crash_details">Absturzdetails anzeigen</string>
+    <string name="crash_details_title">Letzter Absturz</string>
+    <string name="copy">Kopieren</string>
+    <string name="copied">Kopiert</string>
+    <string name="close">Schliessen</string>
+    <string name="more_ways_title">Weitere Wege zurück</string>
+    <string name="more_ways_text">1. Kachel in den Schnelleinstellungen: Statusleiste zweimal herunterziehen und auf die Kachel «Phone Launcher» tippen.\n\n2. Android-Einstellungen: Apps, Standard-Apps, Start-App. Wähle dort deinen bisherigen Startbildschirm.\n\n3. Sicherheitsnetz: Stürzt Phone Launcher innerhalb von fünf Minuten dreimal ab oder startet er dreimal hintereinander nicht, schaltet er sich selbst aus.\n\n4. Abgesicherter Modus: Ein/Aus-Menü öffnen und «Ausschalten» gedrückt halten, bis «Abgesicherter Modus» erscheint. Dort laufen nur die Apps, mit denen Android ausgeliefert wurde, auch der eigene Startbildschirm.</string>
+    <string name="add_tile">Kachel zu den Schnelleinstellungen hinzufügen</string>
+    <string name="tile_added">Kachel hinzugefügt</string>
+    <string name="tile_already_added">Die Kachel ist schon vorhanden</string>
+    <string name="tile_not_added">Kachel nicht hinzugefügt</string>
+    <string name="tile_manual_text">Statusleiste zweimal herunterziehen, auf den Stift oder «Bearbeiten» tippen und die Kachel «Phone Launcher» in den aktiven Bereich ziehen.</string>
+    <string name="tile_on">Ein</string>
+    <string name="tile_off">Aus</string>
+    <string name="open_home_settings">Android-Einstellungen für die Start-App öffnen</string>
+    <string name="open_launcher_settings">Launcher-Einstellungen</string>
+    <string name="not_available">Auf diesem Telefon nicht verfügbar</string>
+    <string name="version_line">Version %1$s</string>
+
+    <!-- Question after switching on -->
+    <string name="keep_title">Phone Launcher behalten?</string>
+    <plurals name="keep_message">
+        <item quantity="one">Tippe auf «Behalten», wenn dieser Startbildschirm für dich funktioniert. Sonst kommt dein bisheriger Startbildschirm in %d Sekunde zurück.</item>
+        <item quantity="other">Tippe auf «Behalten», wenn dieser Startbildschirm für dich funktioniert. Sonst kommt dein bisheriger Startbildschirm in %d Sekunden zurück.</item>
+    </plurals>
+    <string name="keep_yes">Behalten</string>
+    <string name="keep_no">Zurückwechseln</string>
+    <string name="switched_back">Phone Launcher ist aus. Dein bisheriger Startbildschirm ist zurück.</string>
+
+    <!-- Home screen -->
+    <string name="home_hint">Nach oben wischen für alle Apps. Dort eine App gedrückt halten, um sie hier abzulegen.</string>
+    <string name="folder">Ordner</string>
+    <string name="app_not_available">Diese App ist gerade nicht verfügbar</string>
+    <string name="add_to_home">Zum Startbildschirm hinzufügen</string>
+    <string name="app_info">App-Info</string>
+    <string name="menu_wallpaper">Hintergrundbild</string>
+    <string name="menu_switch">Launcher ein- oder ausschalten</string>
+
+    <!-- App list -->
+    <string name="search_apps">Apps suchen</string>
+    <string name="no_apps_found">Keine Apps gefunden</string>
+</resources>

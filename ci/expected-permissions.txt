@@ -1,0 +1,2 @@
+android.permission.EXPAND_STATUS_BAR
+android.permission.QUERY_ALL_PACKAGES

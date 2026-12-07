@@ -1,4 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Phone Launcher</string>
+    <string name="app_name" translatable="false">Phone Launcher</string>
+
+    <!-- Switch screen -->
+    <string name="switch_title">Use Phone Launcher as home screen</string>
+    <string name="switch_status_on">Phone Launcher is your home screen.</string>
+    <string name="switch_status_off">Phone Launcher is off. Your home screen is %1$s.</string>
+    <string name="switch_status_off_unknown">Phone Launcher is off.</string>
+    <string name="switch_explanation">Switching on only changes which app opens when you press the home button. Your apps, your files and your previous home screen with its layout stay as they are. Switching off brings the previous home screen back.</string>
+    <string name="switch_no_other_home">There is no other home screen app on this phone, so Phone Launcher stays on.</string>
+    <string name="switch_role_not_asked">Android did not show its question this time. You can choose Phone Launcher in Android\'s settings under Default home app.</string>
+    <string name="open_settings">Open settings</string>
+    <string name="switch_choose_in_settings">Choose Phone Launcher in the list, then come back.</string>
+    <string name="auto_off_crashes">Phone Launcher switched itself off on %1$s after it crashed %2$d times within five minutes. Your previous home screen is active again.</string>
+    <string name="auto_off_startup">Phone Launcher switched itself off on %1$s after %2$d starts in a row that never reached the screen. Your previous home screen is active again.</string>
+    <string name="auto_off_not_confirmed">Phone Launcher switched itself off on %1$s because nobody confirmed within %2$d seconds that it works. Your previous home screen is active again.</string>
+    <string name="crash_details">Show crash details</string>
+    <string name="crash_details_title">Last crash</string>
+    <string name="copy">Copy</string>
+    <string name="copied">Copied</string>
+    <string name="close">Close</string>
+    <string name="more_ways_title">Other ways back</string>
+    <string name="more_ways_text">1. Quick Settings tile: pull down the status bar twice and tap the Phone Launcher tile.\n\n2. Android settings: Apps, Default apps, Home app. Choose your previous home screen there.\n\n3. Safety net: if Phone Launcher crashes three times within five minutes, or fails to start three times in a row, it switches itself off.\n\n4. Safe mode: open the power menu, then touch and hold Power off until Safe mode appears. In safe mode Android only runs the apps it came with, including its own home screen.</string>
+    <string name="add_tile">Add the Quick Settings tile</string>
+    <string name="tile_added">Tile added</string>
+    <string name="tile_already_added">The tile is already there</string>
+    <string name="tile_not_added">Tile not added</string>
+    <string name="tile_manual_text">Pull down the status bar twice, tap the pencil or Edit, and drag the Phone Launcher tile into the active area.</string>
+    <string name="tile_on">On</string>
+    <string name="tile_off">Off</string>
+    <string name="open_home_settings">Open Android\'s home app settings</string>
+    <string name="open_launcher_settings">Launcher settings</string>
+    <string name="not_available">Not available on this phone</string>
+    <string name="version_line">Version %1$s</string>
+
+    <!-- Question after switching on -->
+    <string name="keep_title">Keep Phone Launcher?</string>
+    <plurals name="keep_message">
+        <item quantity="one">Tap Keep if this home screen works for you. Otherwise your previous home screen comes back in %d second.</item>
+        <item quantity="other">Tap Keep if this home screen works for you. Otherwise your previous home screen comes back in %d seconds.</item>
+    </plurals>
+    <string name="keep_yes">Keep</string>
+    <string name="keep_no">Switch back</string>
+    <string name="switched_back">Phone Launcher is off. Your previous home screen is back.</string>
+
+    <!-- Home screen -->
+    <string name="home_hint">Swipe up for all apps. Touch and hold an app there to put it here.</string>
+    <string name="folder">Folder</string>
+    <string name="app_not_available">This app is not available right now</string>
+    <string name="add_to_home">Add to home screen</string>
+    <string name="app_info">App info</string>
+    <string name="menu_wallpaper">Wallpaper</string>
+    <string name="menu_switch">Switch launcher on or off</string>
+
+    <!-- App list -->
+    <string name="search_apps">Search apps</string>
+    <string name="no_apps_found">No apps found</string>
 </resources>

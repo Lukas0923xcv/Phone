@@ -1,0 +1,26 @@
+package io.github.lukas0923xcv.phonelauncher
+
+import android.app.Application
+import android.content.Context
+import io.github.lukas0923xcv.phonelauncher.apps.AppRepository
+import io.github.lukas0923xcv.phonelauncher.apps.IconCache
+import io.github.lukas0923xcv.phonelauncher.model.LayoutRepository
+import io.github.lukas0923xcv.phonelauncher.safety.CrashGuard
+import io.github.lukas0923xcv.phonelauncher.settings.Prefs
+
+class LauncherApp : Application() {
+
+    val prefs: Prefs by lazy { Prefs(this) }
+    val apps: AppRepository by lazy { AppRepository(this) }
+    val icons: IconCache by lazy { IconCache(this) }
+    val layouts: LayoutRepository by lazy { LayoutRepository(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // First, so that a crash anywhere later in startup is already counted.
+        CrashGuard.install(this)
+    }
+}
+
+val Context.launcherApp: LauncherApp
+    get() = applicationContext as LauncherApp

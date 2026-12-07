@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Switch screen and settings. -->
+    <style name="Theme.PhoneLauncher" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/surface</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+
+    <!-- The home screen: a see-through window on top of the wallpaper. -->
+    <style name="Theme.PhoneLauncher.Home">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
+</resources>

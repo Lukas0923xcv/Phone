@@ -1,0 +1,94 @@
+package io.github.lukas0923xcv.phonelauncher.home
+
+import android.content.Context
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.widget.FrameLayout
+import io.github.lukas0923xcv.phonelauncher.ui.dp
+import kotlin.math.abs
+
+/**
+ * The root of the home screen. It sees every touch first, which is what the
+ * vertical swipes (up for the app list, down for the notifications) need, and
+ * it closes an open popup when a touch lands outside of it.
+ */
+class DragLayer(context: Context) : FrameLayout(context) {
+
+    interface Host {
+        /** Whether a vertical swipe starting at this point may open the app list or the notifications. */
+        fun canSwipeFrom(x: Float, y: Float): Boolean
+
+        fun onSwipeUp()
+
+        fun onSwipeDown()
+
+        /** A touch began at this point. Return true when it was used up, for example to close a popup. */
+        fun onTouchDown(x: Float, y: Float): Boolean
+    }
+
+    var host: Host? = null
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val triggerDistance = dp(40)
+    private var downX = 0f
+    private var downY = 0f
+    private var swipeAllowed = false
+    private var swiping = false
+    private var fired = false
+    private var swallowing = false
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                swiping = false
+                fired = false
+                swallowing = host?.onTouchDown(ev.x, ev.y) == true
+                if (swallowing) return true
+                swipeAllowed = host?.canSwipeFrom(ev.x, ev.y) == true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (swallowing || swiping) return true
+                if (swipeAllowed && isVerticalSwipe(ev)) {
+                    swiping = true
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            // Reached only when no child wanted the touch, for example on the gap around the dock.
+            MotionEvent.ACTION_DOWN -> return swallowing || swipeAllowed
+            MotionEvent.ACTION_MOVE -> {
+                if (swallowing) return true
+                if (!swiping && swipeAllowed && isVerticalSwipe(ev)) swiping = true
+                if (swiping && !fired) {
+                    val dy = ev.y - downY
+                    if (dy < -triggerDistance) {
+                        fired = true
+                        host?.onSwipeUp()
+                    } else if (dy > triggerDistance) {
+                        fired = true
+                        host?.onSwipeDown()
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                swiping = false
+                swallowing = false
+                swipeAllowed = false
+            }
+        }
+        return true
+    }
+
+    private fun isVerticalSwipe(ev: MotionEvent): Boolean {
+        val dx = ev.x - downX
+        val dy = ev.y - downY
+        return abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.5f
+    }
+}

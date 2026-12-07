@@ -1,0 +1,55 @@
+package io.github.lukas0923xcv.phonelauncher.settings
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** The launcher's own settings. The grid size lives in the layout file, because it defines what the positions mean. */
+class Prefs(context: Context) {
+
+    val store: SharedPreferences = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    var iconSizeDp: Int
+        get() = store.getInt(KEY_ICON_SIZE, DEFAULT_ICON_SIZE).coerceIn(MIN_ICON_SIZE, MAX_ICON_SIZE)
+        set(value) = store.edit().putInt(KEY_ICON_SIZE, value.coerceIn(MIN_ICON_SIZE, MAX_ICON_SIZE)).apply()
+
+    var showLabels: Boolean
+        get() = store.getBoolean(KEY_SHOW_LABELS, true)
+        set(value) = store.edit().putBoolean(KEY_SHOW_LABELS, value).apply()
+
+    /** Package name of the chosen icon pack, or null for the apps' own icons. */
+    var iconPack: String?
+        get() = store.getString(KEY_ICON_PACK, null)
+        set(value) = store.edit().putString(KEY_ICON_PACK, value).apply()
+
+    /** Keys of apps that are left out of the app list. See AppEntry.key. */
+    var hiddenApps: Set<String>
+        get() = store.getStringSet(KEY_HIDDEN, emptySet())?.toSet() ?: emptySet()
+        set(value) = store.edit().putStringSet(KEY_HIDDEN, HashSet(value)).apply()
+
+    var swipeDownNotifications: Boolean
+        get() = store.getBoolean(KEY_SWIPE_DOWN, true)
+        set(value) = store.edit().putBoolean(KEY_SWIPE_DOWN, value).apply()
+
+    var doubleTapLock: Boolean
+        get() = store.getBoolean(KEY_DOUBLE_TAP, false)
+        set(value) = store.edit().putBoolean(KEY_DOUBLE_TAP, value).apply()
+
+    var keyboardOnDrawerOpen: Boolean
+        get() = store.getBoolean(KEY_DRAWER_KEYBOARD, false)
+        set(value) = store.edit().putBoolean(KEY_DRAWER_KEYBOARD, value).apply()
+
+    companion object {
+        const val FILE = "settings"
+        const val KEY_ICON_SIZE = "icon_size_dp"
+        const val KEY_SHOW_LABELS = "show_labels"
+        const val KEY_ICON_PACK = "icon_pack"
+        const val KEY_HIDDEN = "hidden_apps"
+        const val KEY_SWIPE_DOWN = "swipe_down_notifications"
+        const val KEY_DOUBLE_TAP = "double_tap_lock"
+        const val KEY_DRAWER_KEYBOARD = "drawer_keyboard"
+
+        const val DEFAULT_ICON_SIZE = 52
+        const val MIN_ICON_SIZE = 40
+        const val MAX_ICON_SIZE = 68
+    }
+}

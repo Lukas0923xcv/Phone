@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#2F4B8F</color>
+
+    <!-- Panels of the launcher (app list, folders, menus, settings). Android 12 and newer take these from the wallpaper colours instead. -->
+    <color name="surface">#FFF6F7FB</color>
+    <color name="surface_variant">#FFE3E6EE</color>
+    <color name="on_surface">#FF1B1B1F</color>
+    <color name="on_surface_dim">#FF5F6368</color>
+    <color name="accent">#FF2F4B8F</color>
+    <color name="on_accent">#FFFFFFFF</color>
+    <color name="scrim">#66000000</color>
 </resources>
