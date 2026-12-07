@@ -6,8 +6,9 @@ on:
       - main
   workflow_dispatch:
 
+# Read access is the default for every job. A job that publishes something asks for more itself.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -17,6 +18,9 @@ jobs:
   build:
     name: Build, test and release
     runs-on: ubuntu-latest
+    permissions:
+      # For the release 'latest' with the APK.
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -89,6 +93,9 @@ jobs:
     name: Emulator test (Android API ${{ matrix.api-level }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      # For the prerelease 'ci-smoke' with the screenshots and logs.
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -118,7 +125,8 @@ jobs:
         run: ./gradlew --no-daemon --stacktrace assembleDebug
 
       - name: Run the smoke test on an emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        # The commit that the tag v2 named on 07.12.2026. A tag can be moved, a commit cannot.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: ${{ matrix.api-level }}
           target: google_apis
@@ -150,6 +158,9 @@ jobs:
     name: Release build with a throwaway key (Android API 34)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      # For the prerelease 'ci-smoke' with the screenshots and logs.
+      contents: write
     env:
       SMOKE_APP_ID: io.github.lukas0923xcv.phonelauncher
 
@@ -186,7 +197,8 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
 
       - name: Run the smoke test against the release APK
-        uses: reactivecircus/android-emulator-runner@v2
+        # The commit that the tag v2 named on 07.12.2026. A tag can be moved, a commit cannot.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 34
           target: google_apis

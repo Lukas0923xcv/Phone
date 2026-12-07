@@ -38,6 +38,10 @@ ROWS = 6
 # that removes an item. The same number as DRAG_STRIP_DP in HomeActivity.
 DRAG_STRIP_DP = 60
 
+# The emulator counts as busy while more than this many processes want a processor at once,
+# averaged over the last minute.
+CALM_LOAD = 3.0
+
 ON = "on"
 OFF = "off"
 
@@ -335,13 +339,56 @@ class Device:
                 return
 
     def dismiss_crash_dialog(self):
-        for node in self.dump():
+        nodes = self.dump()
+        for node in nodes:
             if node.rid == "android:id/aerr_close" or node.text.lower() == "close app":
                 self.log("closing Android's crash dialog")
                 self.tap(node)
                 time.sleep(1)
                 return True
+        # After the first crash of an app, Android 8 offers "Open app again" and nothing else.
+        # The back button closes that dialog and starts nothing.
+        if any(node.rid == "android:id/aerr_restart" for node in nodes):
+            self.log("closing Android's crash dialog with the back button")
+            self.sh("input keyevent KEYCODE_BACK")
+            time.sleep(1)
+            again = next((n for n in self.dump() if n.rid == "android:id/aerr_restart"), None)
+            if again is not None:
+                self.log("the dialog is still there, tapping 'Open app again'")
+                self.tap(again)
+                time.sleep(2)
+            return True
         return False
+
+    def load(self):
+        """How busy the emulator is: the load average of the last minute, or "unknown"."""
+        match = re.search(r"load average: ([0-9.]+)", self.sh("uptime"))
+        return match.group(1) if match else "unknown"
+
+    def settle(self, limit=240):
+        """Waits until the emulator has finished starting up.
+
+        For the first minutes after boot it is busy with itself. Taps get lost then, Android's
+        own dialogs give up, and "isn't responding" dialogs cover the screen every few seconds.
+        """
+        started = time.time()
+        calm_since = None
+        load = "unknown"
+        while time.time() - started < limit:
+            nodes = self.dump()
+            busy = any(node.rid == "android:id/aerr_wait" for node in nodes)
+            self.dismiss_not_responding(nodes)
+            load = self.load()
+            if load != "unknown":
+                busy = busy or float(load) > CALM_LOAD
+            if busy:
+                calm_since = None
+            elif calm_since is None:
+                calm_since = time.time()
+            elif time.time() - calm_since >= 15:
+                break
+            time.sleep(5)
+        self.log(f"waited {time.time() - started:.0f} seconds for the emulator to settle, load average {load}")
 
     # state of the system
 
@@ -391,54 +438,130 @@ class Device:
         return self.wait_node(lambda n: n.cls == "android.widget.Switch" and n.pkg == APP_ID, "the switch")
 
     def switch_on(self):
-        switch = self.open_switch_screen()
-        if switch.checked:
-            raise Failed("the switch is already on")
-        self.tap(switch)
-        if self.api >= 29:
-            item = self.wait_node(
-                lambda n: n.text == LABEL and "permissioncontroller" in n.pkg,
-                "Phone Launcher in Android's question about the home app")
-            self.tap(item)
-            time.sleep(0.7)
-            button = self.wait_node(
-                lambda n: n.text.lower() == "set as default" and n.enabled,
-                "the button 'Set as default'")
-            self.tap(button)
-        else:
-            # Android 8 and 9 have no question of their own. Their settings open instead, on a
-            # page that lists the kinds of default apps first.
-            item = None
-            nodes = []
-            for _ in range(8):
-                nodes = self.dump()
-                item = next((n for n in nodes if n.text == LABEL and n.pkg != APP_ID), None)
-                if item is not None:
+        """Switches on through the switch screen and what Android shows then, the way a user does.
+
+        On a busy emulator a tap gets lost now and then, and Android's question can give up
+        after 15 seconds or lose its process. The switch is off again then. A user taps it once
+        more, and so does this, up to three times. Every failed attempt is in the log.
+        """
+        problem = ""
+        for attempt in range(1, 4):
+            if attempt > 1:
+                if APP_ID in self.default_home():
+                    problem = ""
                     break
+                # Whatever the earlier attempt left open goes away first.
+                self.sh("input keyevent KEYCODE_BACK")
+                time.sleep(1)
+            switch = self.open_switch_screen()
+            if switch.checked:
+                raise Failed("the switch is already on")
+            self.tap(switch)
+            problem = self.answer_as_home()
+            if not problem:
+                break
+            self.log(f"switching on, attempt {attempt} of 3: {problem}")
+        if problem:
+            raise Failed(f"switching on failed three times. The last time: {problem}")
+        self.wait_for_new_home()
+
+    def answer_as_home(self):
+        """After the switch or the tile was tapped: makes Phone Launcher the home app in what Android shows.
+
+        Returns an empty text once it is the home app, and otherwise what went wrong.
+        """
+        started = time.time()
+        chosen_at = 0
+        confirmed_at = 0
+        seen = False
+        nodes = []
+        while time.time() - started < 50:
+            if APP_ID in self.default_home():
+                return ""
+            nodes = self.dump()
+            self.dismiss_not_responding(nodes)
+            if self.api >= 29:
+                # Android's question: a list of the home apps and the button "Set as default",
+                # which works once another app than the current one is picked.
+                question = [n for n in nodes if "permissioncontroller" in n.pkg]
+                item = next((n for n in question if n.text == LABEL), None)
+                button = next((n for n in question if n.text.lower() == "set as default"), None)
+                seen = seen or bool(question)
+                if button is not None and button.enabled and chosen_at:
+                    # A second tap only when the first one has clearly had no effect.
+                    if time.time() - confirmed_at > 5:
+                        self.tap(button)
+                        confirmed_at = time.time()
+                elif item is not None and not confirmed_at and time.time() - chosen_at > 2:
+                    self.tap(item)
+                    chosen_at = time.time()
+            else:
+                # Android 8 and 9 have no question of their own. Their settings open instead, on a
+                # page that lists the kinds of default apps first. Where Android remembers an
+                # earlier choice, nothing opens at all and the launcher is the home app at once.
+                item = next((n for n in nodes if n.text == LABEL and n.pkg != APP_ID), None)
                 entry = next((n for n in nodes if n.text == "Home app" and n.pkg != APP_ID), None)
-                if entry is not None:
-                    self.tap(entry)
-                time.sleep(1.5)
-            if item is None:
-                raise Failed("did not find Phone Launcher in Android's home app settings. "
-                             f"On screen: {self.texts(nodes)}")
-            self.tap(item)
-            time.sleep(1.5)
+                target = item if item is not None else entry
+                if target is not None:
+                    seen = True
+                    self.tap(target)
+                    time.sleep(1.5)
+                    continue
+            switch = next((n for n in nodes if n.cls == "android.widget.Switch" and n.pkg == APP_ID), None)
+            if switch is not None and not switch.checked and time.time() - started > 4:
+                if seen:
+                    return "Android's question went away and the switch is off again"
+                return "the switch screen is in front with the switch off, as if nothing had been tapped"
+            time.sleep(0.7)
+        return f"Phone Launcher did not become the home app within 50 seconds. On screen: {self.texts(nodes)}"
+
+    def wait_for_new_home(self):
+        if self.api < 29:
+            # Android's settings stay in front after the choice. The back button leads to the
+            # switch screen, and that one opens the home screen.
             for _ in range(4):
+                time.sleep(1.5)
                 if APP_ID in self.resumed():
                     break
                 self.sh("input keyevent KEYCODE_BACK")
-                time.sleep(1.5)
-        self.wait_until(lambda: APP_ID in self.default_home(), "Phone Launcher to become the home app")
         self.wait_until(lambda: APP_ID in self.resumed(), "the new home screen to come to the front")
 
     def keep(self):
+        """Answers the question whether to keep the launcher with Keep."""
         self.wait_node(lambda n: n.text == "Keep Phone Launcher?", "the question whether to keep the launcher")
-        button = self.wait_node(lambda n: n.text.lower() == "keep" and n.cls.endswith("Button"), "the Keep button")
-        self.tap(button)
-        self.wait_until(
-            lambda: not any(n.text == "Keep Phone Launcher?" for n in self.dump()),
-            "the question to close")
+        started = time.time()
+        nodes = []
+        while time.time() - started < 30:
+            nodes = self.dump()
+            self.dismiss_not_responding(nodes)
+            if any(n.text == "Keep Phone Launcher?" for n in nodes):
+                button = next((n for n in nodes if n.text.lower() == "keep" and n.cls.endswith("Button")), None)
+                if button is not None:
+                    self.tap(button)
+            elif Home(nodes).valid:
+                return
+            elif APP_ID not in self.default_home():
+                raise Failed("the question whether to keep the launcher went unanswered, and the launcher switched back")
+            time.sleep(1)
+        raise Failed(f"the question whether to keep the launcher did not close. On screen: {self.texts(nodes)}")
+
+    def switch_on_and_keep(self):
+        """Switches on and answers with Keep, for the steps that are about something else.
+
+        The question waits for 30 seconds. On a busy emulator the answer can come too late,
+        and the launcher is right to switch back then. One more go is allowed in that case.
+        """
+        for attempt in (1, 2):
+            self.switch_on()
+            try:
+                self.keep()
+                return
+            except Failed as error:
+                if attempt == 2 or APP_ID in self.default_home():
+                    raise
+                self.log(f"switching on once more: {error}")
+                self.sh("input keyevent KEYCODE_HOME")
+                time.sleep(2)
 
     def switch_off(self):
         """Switches off through the switch screen, the way a user does."""
@@ -482,8 +605,7 @@ class Device:
                 # Switched on, but Android asks which home app to use.
                 self.choose_home("always")
             else:
-                self.switch_on()
-                self.keep()
+                self.switch_on_and_keep()
         self.go_home()
 
     def answer_home_question(self, button):
@@ -1107,8 +1229,7 @@ def step_single_crash(d):
 def step_crash_guard(d):
     if not DEBUG_BUILD:
         raise Skipped("only the debug build can be made to crash on purpose")
-    d.switch_on()
-    d.keep()
+    d.switch_on_and_keep()
     fail_until_off(d, "crash_on_start", 120)
     d.shot("stock-home-after-crashes")
     d.notice("crashed 2 times", "the notice about two crashes")
@@ -1122,8 +1243,7 @@ def step_crash_guard(d):
 def step_startup_guard(d):
     if not DEBUG_BUILD:
         raise Skipped("only the debug build can be made to fail its start on purpose")
-    d.switch_on()
-    d.keep()
+    d.switch_on_and_keep()
     fail_until_off(d, "kill_on_start", 120)
     d.notice("never reached the screen", "the notice about failed starts")
     d.shot("notice-failed-starts")
@@ -1142,14 +1262,38 @@ def step_unanswered(d):
 
 
 def step_tile(d):
-    d.switch_on()
-    d.keep()
     d.sh(f"cmd statusbar add-tile {TILE}")
     time.sleep(4)
+    if d.api < 29:
+        # Android 8 remembers the home app that was chosen earlier and would switch on without
+        # a word. With that forgotten, the tile has to get through Android's settings, the way
+        # it does on a phone where the launcher was never on before.
+        d.sh(f"cmd package set-home-activity {d.stock_home}")
+        time.sleep(2)
+
+    # Off: a tap on the tile opens the switch screen, which starts switching on by itself.
+    problem = ""
+    for attempt in range(1, 4):
+        d.sh(f"cmd statusbar click-tile {TILE}")
+        problem = d.answer_as_home()
+        if not problem:
+            break
+        d.log(f"switching on with the tile, attempt {attempt} of 3: {problem}")
+    if problem:
+        raise Failed(f"the Quick Settings tile did not switch the launcher on. The last attempt: {problem}")
+    d.wait_for_new_home()
+    d.wait_node(lambda n: n.text == "Keep Phone Launcher?", "the question whether to keep the launcher")
+    d.shot("keep-question-after-tile")
+    d.keep()
+    d.go_home()
+
+    # On: a tap on the tile switches off.
     d.sh(f"cmd statusbar click-tile {TILE}")
     d.wait_until(lambda: d.default_home() == d.stock_home,
                  "the Quick Settings tile to switch the launcher off", timeout=30)
     d.wait_until(lambda: d.stock_package in d.resumed(), "the previous home screen to come to the front")
+    if any(APP_ID in candidate for candidate in d.home_candidates()):
+        raise Failed("still offered as a home app after the tile switched the launcher off")
     d.sh("cmd statusbar expand-settings")
     time.sleep(2)
     d.shot("quick-settings")
@@ -1158,8 +1302,7 @@ def step_tile(d):
 
 def step_arrangement_kept(d, expected):
     """After all the switching on and off, the arrangement is still the one the test built."""
-    d.switch_on()
-    d.keep()
+    d.switch_on_and_keep()
     now = arrangement(d.go_home())
     d.shot("arrangement-at-the-end")
     if expected and now != expected[0]:
@@ -1188,7 +1331,7 @@ def main():
     d.sh("input keyevent KEYCODE_WAKEUP")
     d.sh("wm dismiss-keyguard")
     d.sh("input keyevent KEYCODE_HOME")
-    time.sleep(5)
+    d.settle()
     d.shot("stock-home-before")
 
     kept = []
@@ -1218,13 +1361,13 @@ def main():
         ("Two crashes switch the launcher off", lambda: step_crash_guard(d), OFF),
         ("Three starts without a frame switch the launcher off", lambda: step_startup_guard(d), OFF),
         ("No answer to the question switches back", lambda: step_unanswered(d), OFF),
-        ("Quick Settings tile switches off", lambda: step_tile(d), OFF),
+        ("Quick Settings tile switches on and off", lambda: step_tile(d), OFF),
         ("Arrangement is unchanged after all of that", lambda: step_arrangement_kept(d, kept), OFF),
     ]
 
     results = []
     for index, (name, run, needs) in enumerate(steps):
-        d.log(f"--- {name}")
+        d.log(f"--- {name} (load average {d.load()})")
         try:
             if needs == ON:
                 d.ensure_on()
