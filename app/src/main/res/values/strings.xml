@@ -133,7 +133,7 @@
     <!-- Claude -->
     <string name="assistant_title" translatable="false">Claude</string>
     <string name="assistant_bar">Ask Claude</string>
-    <string name="assistant_hint">Tidy up my home screen, set a timer…</string>
+    <string name="assistant_hint">Ask Claude…</string>
     <string name="assistant_preview">Claude proposes</string>
     <string name="assistant_apply">Apply</string>
     <string name="assistant_undo">Undo</string>
@@ -154,7 +154,7 @@
     <string name="assistant_error_credit">The Anthropic account has no credit left.</string>
     <string name="assistant_error_busy">Claude is busy right now. Try again in a minute.</string>
     <string name="assistant_error_declined">Claude declined this request.</string>
-    <string name="assistant_error_other">Something went wrong with the request.</string>
+    <string name="assistant_error_other">Something went wrong with the request: %1$s</string>
     <string name="plan_arrange">Rearrange the home screen: %1$s</string>
     <string name="plan_launch">Open %1$s</string>
     <string name="plan_open_settings">Open the settings page %1$s</string>
@@ -224,4 +224,12 @@
     <string name="cleaned_by_focus">held back by a focus time</string>
     <string name="settings_focus">Focus times</string>
     <string name="settings_focus_none">No focus times yet. Tell Claude, for example: hide games and Instagram weekdays from 8 to 17.</string>
+    <string name="assistant_new_chat">New chat</string>
+    <string name="settings_icon_color">Icon colour</string>
+    <string name="icon_color_original">The apps\' own colours</string>
+    <string name="icon_color_wallpaper">Matching the wallpaper</string>
+    <string name="icon_color_custom">Choose a colour</string>
+    <string name="icon_color_custom_text">A colour as #RRGGBB, for example #3F6E6A. Every icon is drawn in shades of it.</string>
+    <string name="icon_color_invalid">That is not a colour in the form #RRGGBB</string>
+    <string name="settings_api_key_failed">The key could not be stored on this phone</string>
 </resources>

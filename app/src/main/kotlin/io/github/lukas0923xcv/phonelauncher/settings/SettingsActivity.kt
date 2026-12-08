@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -20,6 +21,7 @@ import android.widget.TextView
 import android.widget.Toast
 import io.github.lukas0923xcv.phonelauncher.LauncherApp
 import io.github.lukas0923xcv.phonelauncher.R
+import io.github.lukas0923xcv.phonelauncher.ai.PlannedAction
 import io.github.lukas0923xcv.phonelauncher.apps.IconPack
 import io.github.lukas0923xcv.phonelauncher.apps.ShortcutAccess
 import io.github.lukas0923xcv.phonelauncher.home.LockService
@@ -28,6 +30,7 @@ import io.github.lukas0923xcv.phonelauncher.model.HomeLayout
 import io.github.lukas0923xcv.phonelauncher.model.LayoutJson
 import io.github.lukas0923xcv.phonelauncher.model.ShortcutItem
 import io.github.lukas0923xcv.phonelauncher.safety.SwitchActivity
+import io.github.lukas0923xcv.phonelauncher.ui.PlainEditText
 import io.github.lukas0923xcv.phonelauncher.ui.SystemBars
 import io.github.lukas0923xcv.phonelauncher.ui.dp
 import io.github.lukas0923xcv.phonelauncher.ui.isNightMode
@@ -44,6 +47,7 @@ class SettingsActivity : Activity() {
     private lateinit var app: LauncherApp
     private lateinit var iconPackValue: TextView
     private lateinit var hiddenValue: TextView
+    private lateinit var iconColorValue: TextView
     private lateinit var doubleTapSwitch: Switch
     private lateinit var lockStatus: TextView
     private lateinit var previousButton: Button
@@ -117,6 +121,7 @@ class SettingsActivity : Activity() {
         )
         column.addView(switchRow(R.string.settings_labels, prefs.showLabels) { prefs.showLabels = it })
         iconPackValue = valueRow(column, R.string.settings_icon_pack) { chooseIconPack() }
+        iconColorValue = valueRow(column, R.string.settings_icon_color) { chooseIconColor() }
 
         column.addView(header(R.string.settings_app_list))
         column.addView(switchRow(R.string.settings_keyboard, prefs.keyboardOnDrawerOpen) { prefs.keyboardOnDrawerOpen = it })
@@ -167,6 +172,7 @@ class SettingsActivity : Activity() {
         val pack = prefs.iconPack
         val packLabel = if (pack == null) null else IconPack.installed(this).firstOrNull { it.packageName == pack }?.label
         iconPackValue.text = packLabel ?: getString(R.string.settings_icon_pack_default)
+        iconColorValue.text = PlannedAction.describeTint(this, prefs.iconTint ?: "")
 
         val hidden = prefs.hiddenApps.size
         hiddenValue.text = if (hidden == 0) {
@@ -306,6 +312,55 @@ class SettingsActivity : Activity() {
             .setSingleChoiceItems(labels, current) { dialog, which ->
                 app.prefs.iconPack = if (which == 0) null else packs[which - 1].packageName
                 dialog.dismiss()
+                refreshValues()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    // Icon colour
+
+    private fun chooseIconColor() {
+        val labels = arrayOf(
+            getString(R.string.icon_color_original),
+            getString(R.string.icon_color_wallpaper),
+            getString(R.string.icon_color_custom),
+        )
+        val current = when (app.prefs.iconTint) {
+            null -> 0
+            Prefs.TINT_WALLPAPER -> 1
+            else -> 2
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings_icon_color)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                dialog.dismiss()
+                when (which) {
+                    0 -> app.prefs.iconTint = null
+                    1 -> app.prefs.iconTint = Prefs.TINT_WALLPAPER
+                    2 -> askForColor()
+                }
+                refreshValues()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun askForColor() {
+        val builder = AlertDialog.Builder(this)
+        val input = PlainEditText(builder.context)
+        input.isSingleLine = true
+        input.setText(app.prefs.iconTint?.takeIf { it.startsWith("#") } ?: "#")
+        input.setSelection(input.text.length)
+        val frame = FrameLayout(builder.context)
+        frame.setPadding(dp(20), dp(8), dp(20), 0)
+        frame.addView(input, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        builder.setTitle(R.string.icon_color_custom)
+            .setMessage(R.string.icon_color_custom_text)
+            .setView(frame)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val color = Prefs.parseColor(input.text.toString())
+                if (color == null) toast(R.string.icon_color_invalid) else app.prefs.iconTint = Prefs.formatColor(color)
                 refreshValues()
             }
             .setNegativeButton(android.R.string.cancel, null)

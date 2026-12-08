@@ -12,14 +12,11 @@ import io.github.lukas0923xcv.phonelauncher.R
 import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
 import io.github.lukas0923xcv.phonelauncher.model.AppItem
 import io.github.lukas0923xcv.phonelauncher.model.ArrangementBuilder
-import io.github.lukas0923xcv.phonelauncher.model.HomeItem
 import io.github.lukas0923xcv.phonelauncher.model.LayoutJson
 import io.github.lukas0923xcv.phonelauncher.notify.FocusTime
 import io.github.lukas0923xcv.phonelauncher.notify.NotificationRule
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Collections
-import java.util.IdentityHashMap
 
 /**
  * Carries out what the user applied. Every change to the home screen, the settings, the rules or
@@ -27,17 +24,17 @@ import java.util.IdentityHashMap
  */
 class ActionRunner(private val activity: Activity, private val app: LauncherApp, private val onLayoutChanged: () -> Unit) {
 
-    /** Runs the actions. Returns false when nothing could be done. */
-    fun run(actions: List<PlannedAction>): Boolean {
+    /** Runs the actions. Returns the time of the history entry it made, or null when nothing can be undone. */
+    fun run(actions: List<PlannedAction>): Long? {
         val recordable = actions.filter { it.changesState() }
+        var recorded: Long? = null
         if (recordable.isNotEmpty()) {
             val description = recordable.joinToString("; ") { it.describe(activity) }
-            app.claude.addChange(
-                ClaudeData.Change(System.currentTimeMillis(), description, LayoutJson.encode(app.layouts.layout), settingsSnapshot()),
-            )
+            val time = System.currentTimeMillis()
+            app.claude.addChange(ClaudeData.Change(time, description, LayoutJson.encode(app.layouts.layout), settingsSnapshot()))
+            recorded = time
         }
         var layoutChanged = false
-        var any = false
         for (action in actions) {
             try {
                 when (action) {
@@ -87,12 +84,10 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
                     is PlannedAction.SetAutoSort -> app.prefs.autoSort = action.on
                     PlannedAction.UndoLast -> {
                         // The record made above for this very run is not what the user wants undone.
-                        val history = app.claude.history().filter { !it.description.contains(action.describe(activity)) }
-                        history.firstOrNull()?.let { undo(it) }
+                        app.claude.history().firstOrNull { it.time != recorded }?.let { undo(it) }
                         layoutChanged = true
                     }
                 }
-                any = true
             } catch (e: Exception) {
                 Log.w(TAG, "could not apply ${action.javaClass.simpleName}", e)
             }
@@ -101,7 +96,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
             app.layouts.save()
             onLayoutChanged()
         }
-        return any
+        return recorded
     }
 
     /** Brings back the home screen, settings, rules and focus times from before a change. */
@@ -125,13 +120,13 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
 
     private fun arrange(action: PlannedAction.Arrange) {
         val layout = app.layouts.layout
-        val live: MutableSet<HomeItem> = Collections.newSetFromMap(IdentityHashMap())
-        live.addAll(layout.allItemsDeep())
+        // Claude saw a copy of the arrangement. Its items are found again here by id.
+        val byId = layout.allItemsDeep().associateBy { it.id }
         val byKey = layout.allItemsDeep().filterIsInstance<AppItem>()
             .associateBy { AppEntry.keyOf(it.packageName, it.className, it.userSerial) }
         ArrangementBuilder.apply(layout, action.spec) { ref ->
             when (val target = action.refs[ref]) {
-                is Assistant.Ref.Item -> target.item.takeIf { it in live }
+                is Assistant.Ref.Item -> byId[target.item.id]
                 is Assistant.Ref.App -> byKey[target.entry.key] ?: AppItem(
                     target.entry.component.packageName, target.entry.component.className,
                     target.entry.userSerial, target.entry.label,
@@ -151,6 +146,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
         action.iconSize?.let { prefs.iconSizeDp = it }
         action.showLabels?.let { prefs.showLabels = it }
         action.iconPack?.let { prefs.iconPack = it.ifEmpty { null } }
+        action.iconTint?.let { prefs.iconTint = it.ifEmpty { null } }
         action.swipeDown?.let { prefs.swipeDownNotifications = it }
         action.keyboard?.let { prefs.keyboardOnDrawerOpen = it }
     }
@@ -188,6 +184,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
             .put("iconSize", prefs.iconSizeDp)
             .put("labels", prefs.showLabels)
             .put("iconPack", prefs.iconPack ?: "")
+            .put("iconTint", prefs.iconTint ?: "")
             .put("hidden", JSONArray(prefs.hiddenApps.toList()))
             .put("swipeDown", prefs.swipeDownNotifications)
             .put("keyboard", prefs.keyboardOnDrawerOpen)
@@ -201,6 +198,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
         if (json.has("iconSize")) prefs.iconSizeDp = json.optInt("iconSize")
         if (json.has("labels")) prefs.showLabels = json.optBoolean("labels")
         if (json.has("iconPack")) prefs.iconPack = json.optString("iconPack").ifEmpty { null }
+        if (json.has("iconTint")) prefs.iconTint = json.optString("iconTint").ifEmpty { null }
         json.optJSONArray("hidden")?.let { a -> prefs.hiddenApps = (0 until a.length()).map { a.optString(it) }.toSet() }
         if (json.has("swipeDown")) prefs.swipeDownNotifications = json.optBoolean("swipeDown")
         if (json.has("keyboard")) prefs.keyboardOnDrawerOpen = json.optBoolean("keyboard")

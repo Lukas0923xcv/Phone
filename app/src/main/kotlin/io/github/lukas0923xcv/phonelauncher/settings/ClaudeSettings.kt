@@ -119,8 +119,13 @@ class ClaudeSettings(private val screen: SettingsActivity) {
             .setPositiveButton(R.string.save) { _, _ ->
                 val key = input.text.toString().trim()
                 if (key.startsWith("sk-ant-") && key.length > 20) {
-                    app.apiKey.write(key)
-                    toast(R.string.settings_api_key_saved)
+                    val saved = try {
+                        app.apiKey.write(key)
+                        true
+                    } catch (e: Exception) {
+                        false
+                    }
+                    toast(if (saved) R.string.settings_api_key_saved else R.string.settings_api_key_failed)
                 } else if (key.isNotEmpty()) {
                     toast(R.string.settings_api_key_invalid)
                 }

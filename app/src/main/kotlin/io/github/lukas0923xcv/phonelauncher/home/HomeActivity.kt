@@ -133,7 +133,7 @@ class HomeActivity :
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            Prefs.KEY_ICON_SIZE, Prefs.KEY_ICON_PACK, Prefs.KEY_SHOW_LABELS -> restyle()
+            Prefs.KEY_ICON_SIZE, Prefs.KEY_ICON_PACK, Prefs.KEY_SHOW_LABELS, Prefs.KEY_ICON_TINT -> restyle()
             Prefs.KEY_HIDDEN -> refreshDrawerApps()
             Prefs.KEY_ASSISTANT -> updateAssistantBar()
         }
@@ -213,8 +213,10 @@ class HomeActivity :
         showContent()
         keepOrRevert.onResume()
         val wasDark = darkText
+        val wasColor = app.icons.wallpaperColor
         readWallpaperTone()
-        if (wasDark != darkText) restyle()
+        val iconsFollowWallpaper = app.prefs.iconTint == Prefs.TINT_WALLPAPER
+        if (wasDark != darkText || (iconsFollowWallpaper && wasColor != app.icons.wallpaperColor)) restyle()
         // The API key is set in the settings screen, which does not tell this screen.
         updateAssistantBar()
         focusChanged()
@@ -446,16 +448,15 @@ class HomeActivity :
     /** Light wallpapers get dark labels and dark status bar icons. */
     private fun readWallpaperTone() {
         var supportsDarkText = false
-        if (Build.VERSION.SDK_INT >= 31) {
-            try {
-                val colors = getSystemService(WallpaperManager::class.java)
-                    ?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
-                if (colors != null) {
-                    supportsDarkText = colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
-                }
-            } catch (e: Exception) {
-                // Some phones refuse the question. White labels with a shadow work on any wallpaper.
+        try {
+            val colors = getSystemService(WallpaperManager::class.java)
+                ?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+            if (colors != null) {
+                supportsDarkText = colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
+                app.icons.wallpaperColor = colors.primaryColor.toArgb()
             }
+        } catch (e: Exception) {
+            // Some phones refuse the question. White labels with a shadow work on any wallpaper.
         }
         darkText = supportsDarkText
         applyBarTone()

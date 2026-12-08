@@ -130,7 +130,7 @@
     <string name="settings_launcher">Launcher</string>
     <!-- Claude -->
     <string name="assistant_bar">Claude fragen</string>
-    <string name="assistant_hint">Räum meinen Startbildschirm auf, stell einen Timer…</string>
+    <string name="assistant_hint">Frag Claude…</string>
     <string name="assistant_preview">Claude schlägt vor</string>
     <string name="assistant_apply">Ausführen</string>
     <string name="assistant_undo">Rückgängig</string>
@@ -151,7 +151,7 @@
     <string name="assistant_error_credit">Das Anthropic-Konto hat kein Guthaben mehr.</string>
     <string name="assistant_error_busy">Claude ist gerade ausgelastet. Versuch es in einer Minute nochmals.</string>
     <string name="assistant_error_declined">Claude hat diese Anfrage abgelehnt.</string>
-    <string name="assistant_error_other">Bei der Anfrage ist etwas schiefgegangen.</string>
+    <string name="assistant_error_other">Bei der Anfrage ist etwas schiefgegangen: %1$s</string>
     <string name="plan_arrange">Startbildschirm neu ordnen: %1$s</string>
     <string name="plan_launch">%1$s öffnen</string>
     <string name="plan_open_settings">Einstellungsseite %1$s öffnen</string>
@@ -219,4 +219,12 @@
     <string name="cleaned_by_focus">durch eine Fokuszeit zurückgehalten</string>
     <string name="settings_focus">Fokuszeiten</string>
     <string name="settings_focus_none">Noch keine Fokuszeiten. Sag Claude zum Beispiel: Blende Spiele und Instagram werktags von 8 bis 17 Uhr aus.</string>
+    <string name="assistant_new_chat">Neuer Chat</string>
+    <string name="settings_icon_color">Symbolfarbe</string>
+    <string name="icon_color_original">Die eigenen Farben der Apps</string>
+    <string name="icon_color_wallpaper">Passend zum Hintergrund</string>
+    <string name="icon_color_custom">Farbe wählen</string>
+    <string name="icon_color_custom_text">Eine Farbe als #RRGGBB, zum Beispiel #3F6E6A. Jedes Symbol wird in Abstufungen davon gezeichnet.</string>
+    <string name="icon_color_invalid">Das ist keine Farbe in der Form #RRGGBB</string>
+    <string name="settings_api_key_failed">Der Schlüssel konnte auf diesem Telefon nicht gespeichert werden</string>
 </resources>

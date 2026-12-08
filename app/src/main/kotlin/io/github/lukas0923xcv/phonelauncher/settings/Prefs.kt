@@ -39,6 +39,14 @@ class Prefs(context: Context) {
         set(value) = store.edit().putBoolean(KEY_DRAWER_KEYBOARD, value).apply()
 
     /** The Claude bar on the home screen. Off until the user switches it on. */
+    /**
+     * Colour for all icons: null for the apps' own colours, [TINT_WALLPAPER] for a colour taken
+     * from the wallpaper, or a colour as #RRGGBB.
+     */
+    var iconTint: String?
+        get() = store.getString(KEY_ICON_TINT, null)?.takeIf { it == TINT_WALLPAPER || parseColor(it) != null }
+        set(value) = store.edit().putString(KEY_ICON_TINT, value).apply()
+
     var assistantEnabled: Boolean
         get() = store.getBoolean(KEY_ASSISTANT, false)
         set(value) = store.edit().putBoolean(KEY_ASSISTANT, value).apply()
@@ -60,6 +68,8 @@ class Prefs(context: Context) {
 
     companion object {
         const val FILE = "settings"
+        const val KEY_ICON_TINT = "icon_tint"
+        const val TINT_WALLPAPER = "wallpaper"
         const val KEY_ASSISTANT = "assistant_enabled"
         const val KEY_AUTO_SORT = "auto_sort"
         const val KEY_CLEANUP = "notification_cleanup"
@@ -75,5 +85,14 @@ class Prefs(context: Context) {
         const val DEFAULT_ICON_SIZE = 52
         const val MIN_ICON_SIZE = 40
         const val MAX_ICON_SIZE = 68
+
+        /** "#RRGGBB" to an opaque colour, or null. */
+        fun parseColor(text: String): Int? {
+            val hex = text.trim().removePrefix("#")
+            if (hex.length != 6) return null
+            return hex.toIntOrNull(16)?.let { it or 0xFF000000.toInt() }
+        }
+
+        fun formatColor(color: Int): String = "#%06X".format(color and 0xFFFFFF)
     }
 }

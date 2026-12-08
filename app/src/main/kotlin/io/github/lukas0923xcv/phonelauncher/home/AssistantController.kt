@@ -47,6 +47,14 @@ class AssistantController(
     /** Counts requests. An answer for an older number than the current one is thrown away. */
     private var generation = 0
     private var pending: List<PlannedAction> = emptyList()
+    private var busy = false
+
+    /** The history entry of the last change applied in this panel, which its Undo button takes back. */
+    private var undoable: Long? = null
+
+    @Volatile
+    private var client: ClaudeClient? = null
+    private var lastUse = 0L
 
     val isOpen: Boolean get() = panel.isOpen
 
@@ -58,55 +66,85 @@ class AssistantController(
 
     fun open(showKeyboard: Boolean) {
         if (!isAvailable) return
+        // After a pause the next request is a new topic, and an old history only costs tokens.
+        if (!busy && System.currentTimeMillis() - lastUse > FRESH_AFTER_MS) newChat()
         panel.open(showKeyboard)
     }
 
+    /** Hides the panel. The conversation, a running request and a proposal stay for the next open. */
     fun close() {
-        generation++
-        pending = emptyList()
-        panel.setBusy(null)
         panel.close()
-        // A fresh start next time keeps every request cheap: the history is not sent again.
-        assistant.reset()
-        panel.clearConversation()
     }
+
+    private fun newChat() {
+        // An answer still on its way belongs to the old conversation and is dropped.
+        generation++
+        client?.cancel()
+        busy = false
+        pending = emptyList()
+        undoable = null
+        panel.setBusy(null)
+        panel.clearConversation()
+        worker.execute { assistant.reset() }
+    }
+
+    override fun onAssistantNewChat() = newChat()
 
     fun destroy() {
         generation++
+        client?.cancel()
         worker.shutdownNow()
     }
 
     // Panel callbacks
 
     override fun onAssistantSend(text: String) {
-        val key = app.apiKey.read()
-        if (key == null) {
-            panel.addClaudeLine(activity.getString(R.string.assistant_no_key))
-            return
-        }
+        if (busy) return
         panel.addUserLine(text)
         panel.showPreview(emptyList())
+        panel.showUndo(false)
         pending = emptyList()
+        busy = true
+        lastUse = System.currentTimeMillis()
         panel.setBusy(activity.getString(R.string.assistant_thinking))
-        val finder = WallpaperFinder(activity)
-        val albums = if (finder.hasAccess()) finder.albums() else emptyList()
-        val snapshot = assistant.snapshot(app.layouts.layout, albums)
+        // Claude reads a copy, so the work below can run off the main thread while the user goes on.
+        val copy = LayoutJson.decode(LayoutJson.encode(app.layouts.layout))
         val request = ++generation
         worker.execute {
             val outcome: Result<Assistant.Turn> = try {
-                Result.success(assistant.ask(ClaudeClient(key), text, snapshot))
+                val key = app.apiKey.read() ?: throw NoKeyException()
+                val finder = WallpaperFinder(activity)
+                val albums = if (finder.hasAccess()) finder.albums() else emptyList()
+                val snapshot = assistant.snapshot(copy, albums)
+                val current = ClaudeClient(key)
+                client = current
+                if (request != generation) throw IllegalStateException("dropped")
+                Result.success(assistant.ask(current, text, snapshot))
             } catch (e: Exception) {
                 Result.failure(e)
+            } finally {
+                client = null
             }
             main.post { if (request == generation && !activity.isDestroyed) show(outcome) }
         }
     }
 
     private fun show(outcome: Result<Assistant.Turn>) {
+        busy = false
+        lastUse = System.currentTimeMillis()
         panel.setBusy(null)
         val turn = outcome.getOrElse { e ->
+            if (e is NoKeyException) {
+                panel.addClaudeLine(activity.getString(R.string.assistant_no_key))
+                return
+            }
             Log.w(TAG, "the request to Claude failed", e)
-            panel.addClaudeLine(activity.getString(messageFor(e)))
+            val text = messageFor(e)
+            // An unexpected error shows its own words, so the user can report them.
+            panel.addClaudeLine(
+                if (text == R.string.assistant_error_other) activity.getString(text, e.message ?: e.javaClass.simpleName)
+                else activity.getString(text),
+            )
             return
         }
         // Opening an app or a settings page happens right away; it changes nothing that needs undoing.
@@ -114,7 +152,8 @@ class AssistantController(
         val reply = turn.reply.ifBlank { if (turn.actions.isEmpty()) activity.getString(R.string.assistant_nothing) else "" }
         if (reply.isNotBlank()) panel.addClaudeLine(reply)
         if (turn.usedStrongModel) panel.addClaudeLine(activity.getString(R.string.assistant_strong_model))
-        if (instant.isNotEmpty()) {
+        // Opening something the user has since walked away from would only surprise them.
+        if (instant.isNotEmpty() && panel.isOpen) {
             runner.run(instant)
             if (planned.isEmpty()) {
                 close()
@@ -139,23 +178,27 @@ class AssistantController(
         pending = emptyList()
         panel.showPreview(emptyList())
         if (actions.isEmpty()) return
-        runner.run(actions)
-        assistant.note("The user applied the proposal.")
+        undoable = runner.run(actions)
+        lastUse = System.currentTimeMillis()
+        worker.execute { assistant.note("The user applied the proposal.") }
         panel.addClaudeLine(activity.getString(R.string.assistant_applied))
-        panel.showUndo(app.claude.history().isNotEmpty() && actions.any { it !is PlannedAction.UndoLast })
+        panel.showUndo(undoable != null)
     }
 
     override fun onAssistantCancel() {
         pending = emptyList()
         panel.showPreview(emptyList())
-        assistant.note("The user cancelled the proposal. Nothing was changed.")
+        worker.execute { assistant.note("The user cancelled the proposal. Nothing was changed.") }
     }
 
     override fun onAssistantUndo() {
-        val last = app.claude.history().firstOrNull() ?: return
-        runner.undo(last)
+        if (busy) return
+        val change = app.claude.history().firstOrNull { it.time == undoable }
+        undoable = null
         panel.showUndo(false)
-        assistant.note("The user undid the last change.")
+        if (change == null) return
+        runner.undo(change)
+        worker.execute { assistant.note("The user undid the last change.") }
         panel.addClaudeLine(activity.getString(R.string.assistant_undone))
     }
 
@@ -181,7 +224,8 @@ class AssistantController(
             val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!text.isNullOrBlank()) {
                 if (!panel.isOpen) open(showKeyboard = false)
-                onAssistantSend(text)
+                // While Claude still works on the last request, the words wait in the input field.
+                if (busy) panel.setInput(text) else onAssistantSend(text)
             }
         }
         return true
@@ -277,8 +321,11 @@ class AssistantController(
         Toast.makeText(activity, activity.getString(R.string.auto_sort_done, names.joinToString(", ")), Toast.LENGTH_LONG).show()
     }
 
+    private class NoKeyException : Exception("no API key")
+
     companion object {
         private const val TAG = "PhoneLauncher"
         const val REQUEST_VOICE = 301
+        const val FRESH_AFTER_MS = 10 * 60 * 1000L
     }
 }

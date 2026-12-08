@@ -30,7 +30,9 @@ class ApiKeyStore(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(bytes, IV_LENGTH, bytes.size - IV_LENGTH), Charsets.UTF_8)
         } catch (e: Exception) {
-            // The keystore entry is gone, for example after the phone's lock screen was reset.
+            // The keystore entry is gone, for example after the phone's lock screen was reset. The
+            // stored bytes are useless then, and without them the settings ask for the key again.
+            clear()
             null
         }
     }

@@ -13,6 +13,18 @@ import java.net.URL
  */
 class ClaudeClient(private val apiKey: String) {
 
+    @Volatile
+    private var active: HttpURLConnection? = null
+
+    @Volatile
+    private var cancelled = false
+
+    /** Stops the request that is running, from any thread. It ends with [Reason.NO_CONNECTION]. */
+    fun cancel() {
+        cancelled = true
+        active?.disconnect()
+    }
+
     enum class Model(val id: String, val maxTokens: Int) {
         /** Everyday commands, notification sorting and the wallpaper choice: fast and cheap. */
         FAST("claude-haiku-5-5", 8000),
@@ -50,7 +62,7 @@ class ClaudeClient(private val apiKey: String) {
             (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15_000
-                readTimeout = if (model == Model.STRONG) 180_000 else 90_000
+                readTimeout = if (model == Model.STRONG) 300_000 else 120_000
                 doOutput = true
                 setRequestProperty("content-type", "application/json")
                 setRequestProperty("x-api-key", apiKey)
@@ -60,7 +72,9 @@ class ClaudeClient(private val apiKey: String) {
         } catch (e: IOException) {
             throw ClaudeException(Reason.NO_CONNECTION, e.message ?: "no connection")
         }
+        active = connection
         try {
+            if (cancelled) throw IOException("cancelled")
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
@@ -78,6 +92,7 @@ class ClaudeClient(private val apiKey: String) {
         } catch (e: IOException) {
             throw ClaudeException(Reason.NO_CONNECTION, e.message ?: "no connection")
         } finally {
+            active = null
             connection.disconnect()
         }
     }

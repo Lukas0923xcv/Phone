@@ -123,6 +123,16 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
         out.append("sort new apps into folders ${onOff(prefs.autoSort)}.\n")
         val packs = IconPack.installed(context)
         val currentPack = packs.firstOrNull { it.packageName == prefs.iconPack }?.label ?: "none (the apps' own icons)"
+        val tint = prefs.iconTint
+        out.append("Icon colour: ").append(
+            when (tint) {
+                null -> "original (the apps' own colours)"
+                Prefs.TINT_WALLPAPER -> "matching the wallpaper"
+                else -> tint
+            },
+        )
+        app.icons.wallpaperColor?.let { out.append(". Wallpaper main colour: ").append(Prefs.formatColor(it)) }
+        out.append(".\n")
         out.append("Icon pack: $currentPack. Installed icon packs: ")
         if (packs.isEmpty()) out.append("none")
         packs.forEachIndexed { index, pack ->
@@ -181,19 +191,44 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
 
     // The conversation
 
-    /** Blocks on the network. Throws [ClaudeClient.ClaudeException]. */
+    /**
+     * Blocks on the network. Throws [ClaudeClient.ClaudeException]. A request that fails leaves the
+     * conversation as it was before it, so the next one does not carry half a turn along.
+     */
     fun ask(client: ClaudeClient, request: String, snapshot: Snapshot): Turn {
+        val before = messages
+        val modelBefore = model
+        messages = JSONArray(before.toString())
+        // Every request starts on the fast model. A large job moves to the strong one by itself.
+        model = ClaudeClient.Model.FAST
+        try {
+            return askInner(client, request, snapshot)
+        } catch (e: Exception) {
+            messages = before
+            model = modelBefore
+            throw e
+        }
+    }
+
+    private fun askInner(client: ClaudeClient, request: String, snapshot: Snapshot): Turn {
         refs = snapshot.refs
         val first = "Current state of the phone:\n${snapshot.text}\nThe user's request: $request"
         val startIndex = messages.length()
         messages.put(ClaudeClient.userText(first))
-        var usedStrong = model == ClaudeClient.Model.STRONG
+        var usedStrong = false
         var actions = ArrayList<PlannedAction>()
         var reply = ""
         var rounds = 0
         while (rounds++ < MAX_ROUNDS) {
             val response = client.send(model, SYSTEM, messages, tools())
+            if (response.optString("stop_reason") == "max_tokens") {
+                throw ClaudeClient.ClaudeException(ClaudeClient.Reason.OTHER, "the answer was cut off")
+            }
             val content = response.optJSONArray("content") ?: JSONArray()
+            val said = (0 until content.length()).mapNotNull { content.optJSONObject(it) }
+                .any { it.optString("type") == "tool_use" || it.optString("text").isNotBlank() }
+            // The API refuses a conversation with an empty reply in it. A word added at the end keeps it valid.
+            if (!said) content.put(JSONObject().put("type", "text").put("text", "Done."))
             messages.put(JSONObject().put("role", "assistant").put("content", content))
             reply = ClaudeClient.textOf(response).ifEmpty { reply }
             val uses = (0 until content.length()).mapNotNull { content.optJSONObject(it) }
@@ -228,6 +263,10 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                 )
             }
             messages.put(JSONObject().put("role", "user").put("content", results))
+        }
+        if (messages.optJSONObject(messages.length() - 1)?.optString("role") == "user") {
+            // The rounds ran out in the middle of tool calls. The record has to end with a reply.
+            messages.put(JSONObject().put("role", "assistant").put("content", "I stopped here."))
         }
         return Turn(reply, actions, usedStrong)
     }
@@ -295,6 +334,16 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                         packLabel = ref.label
                     }
                 }
+                var tint: String? = null
+                if (input.has("icon_color")) {
+                    val value = input.optString("icon_color").trim()
+                    tint = when {
+                        value == "original" -> ""
+                        value == "wallpaper" -> Prefs.TINT_WALLPAPER
+                        Prefs.parseColor(value) != null -> Prefs.formatColor(Prefs.parseColor(value)!!)
+                        else -> return "icon_color must be original, wallpaper or #RRGGBB."
+                    }
+                }
                 actions += PlannedAction.ChangeSettings(
                     columns = optInt(input, "columns")?.coerceIn(HomeLayout.MIN_COLUMNS, HomeLayout.MAX_COLUMNS),
                     rows = optInt(input, "rows")?.coerceIn(HomeLayout.MIN_ROWS, HomeLayout.MAX_ROWS),
@@ -303,6 +352,7 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                     showLabels = optBool(input, "show_app_names"),
                     iconPack = pack,
                     iconPackLabel = packLabel,
+                    iconTint = tint,
                     swipeDown = optBool(input, "swipe_down_for_notifications"),
                     keyboard = optBool(input, "keyboard_with_app_list"),
                 )
@@ -496,6 +546,13 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                 .put("icon_size", JSONObject().put("type", "integer"))
                 .put("show_app_names", JSONObject().put("type", "boolean"))
                 .put("icon_pack", str("A p-ref, or \"none\" for the apps' own icons"))
+                .put(
+                    "icon_color",
+                    str(
+                        "Draw all icons in shades of one colour: \"wallpaper\" for the wallpaper's main colour, " +
+                            "a colour as #RRGGBB, or \"original\" for the apps' own colours.",
+                    ),
+                )
                 .put("swipe_down_for_notifications", JSONObject().put("type", "boolean"))
                 .put("keyboard_with_app_list", JSONObject().put("type", "boolean")),
         )
@@ -606,7 +663,10 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
             You act only through the tools. Every change goes into a preview, and nothing happens until the user taps
             Apply, so propose the whole change at once and do not ask for confirmation yourself.
             Refer to apps, items, folders, rules and focus times only by the refs in the state.
-            Answer in the user's language in one or two short sentences: what you propose, or the answer to the question.
+            Answer in the language the user wrote the request in (not the phone's language), in one or two short
+            sentences: what you propose, or the answer to the question.
+            Icons can be drawn in shades of one colour with change_launcher_settings icon_color, for example to fit
+            the wallpaper; that needs no icon pack.
             If no tool can do what was asked, say so plainly.
             You cannot uninstall apps, delete files, send messages or create pictures.
         """.trimIndent()

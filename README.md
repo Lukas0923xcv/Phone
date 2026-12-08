@@ -69,12 +69,14 @@ Touch and hold an empty spot of the home screen and choose Launcher settings.
 
 | Section | Settings |
 |---|---|
-| Home screen | Columns (3 to 7), rows (4 to 9), apps in the dock (3 to 7), icon size, app names on or off, icon pack |
+| Home screen | Columns (3 to 7), rows (4 to 9), apps in the dock (3 to 7), icon size, app names on or off, icon pack, icon colour |
 | App list | Open the keyboard together with the list, hidden apps |
 | Gestures | Swipe down for notifications, double tap to lock |
 | Claude | API key, Claude bar on the home screen, sorting new apps into folders, list of Claude's changes with Undo |
 | Notifications | Cleanup on or off, asking Claude about notifications no rule covers, rules, notifications removed in the last 24 hours, focus times |
 | Backup of the arrangement | Save to a file, load from a file, bring back an earlier arrangement |
+
+Icon colour draws every icon in shades of one colour: the wallpaper's main colour, or one you choose as #RRGGBB. Apps that ship a one-colour icon for Android 13's themed icons get that drawn on a plate of the colour; the others keep their shapes, with light and dark parts mapped onto the colour. Claude can switch it too.
 
 Icon packs are separate apps. Phone Launcher reads packs in the `appfilter.xml` format that ADW Launcher and Nova Launcher established.
 
@@ -101,7 +103,7 @@ Everything in this section is off until you switch it on, and nothing is sent an
 
 ### What the bar does
 
-Requests go to Claude Haiku 5.5. When Haiku judges a request too large, for example a complete reordering of all pages, it hands it to Claude Opus 5.5, and the panel says so. Every request carries a description of the home screen and the list of installed apps, so its size grows with the number of apps. The usage page of the Anthropic Console shows what the requests cost.
+The conversation stays when you close the panel and starts fresh after ten minutes without use or with New chat. Claude answers in the language you write in. Requests go to Claude Haiku 5.5. When Haiku judges a request too large, for example a complete reordering of all pages, it hands it to Claude Opus 5.5, and the panel says so. Every request carries a description of the home screen and the list of installed apps, so its size grows with the number of apps. The usage page of the Anthropic Console shows what the requests cost.
 
 Claude can rearrange the home screen (pages, dock, folders, removing icons), open apps and settings pages, set timers and alarms, change the launcher settings, hide apps from the app list, find a wallpaper in your photos, and make notification rules and focus times. Every change first appears as a preview with Apply and Cancel. Opening an app or a settings page happens at once, since it changes nothing.
 

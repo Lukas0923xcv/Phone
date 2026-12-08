@@ -55,6 +55,8 @@ sealed class PlannedAction {
         /** A package name, "" for the apps' own icons, null for no change. */
         val iconPack: String? = null,
         val iconPackLabel: String? = null,
+        /** "" for the apps' own colours, "wallpaper", or #RRGGBB. Null for no change. */
+        val iconTint: String? = null,
         val swipeDown: Boolean? = null,
         val keyboard: Boolean? = null,
     ) : PlannedAction() {
@@ -69,6 +71,7 @@ sealed class PlannedAction {
                 parts += context.getString(R.string.settings_icon_pack) + ": " +
                     (iconPackLabel ?: context.getString(R.string.settings_icon_pack_default))
             }
+            iconTint?.let { parts += context.getString(R.string.settings_icon_color) + ": " + describeTint(context, it) }
             swipeDown?.let { parts += context.getString(R.string.settings_swipe_down) + ": " + onOff(context, it) }
             keyboard?.let { parts += context.getString(R.string.settings_keyboard) + ": " + onOff(context, it) }
             return context.getString(R.string.plan_settings, parts.joinToString(", "))
@@ -116,6 +119,14 @@ sealed class PlannedAction {
 
     object UndoLast : PlannedAction() {
         override fun describe(context: Context) = context.getString(R.string.plan_undo)
+    }
+
+    companion object {
+        fun describeTint(context: Context, tint: String): String = when (tint) {
+            "" -> context.getString(R.string.icon_color_original)
+            "wallpaper" -> context.getString(R.string.icon_color_wallpaper)
+            else -> tint
+        }
     }
 
     protected fun onOff(context: Context, on: Boolean) = context.getString(if (on) R.string.on else R.string.off)

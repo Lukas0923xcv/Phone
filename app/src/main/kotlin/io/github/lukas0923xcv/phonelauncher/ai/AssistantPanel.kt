@@ -36,6 +36,7 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
         fun onAssistantCancel()
         fun onAssistantUndo()
         fun onAssistantClose()
+        fun onAssistantNewChat()
     }
 
     var host: Host? = null
@@ -54,6 +55,9 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
     private val busyText = TextView(context)
     private val input = PlainEditText(context)
     private val transcript = StringBuilder()
+
+    /** The height between the status bar and the keyboard or navigation bar, from the last insets. */
+    private var availableHeight = 0
 
     init {
         visibility = View.GONE
@@ -74,7 +78,21 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
             setTypeface(typeface, Typeface.BOLD)
             textSize = 14f
         }
-        card.addView(title)
+        val newChat = Button(context).apply {
+            setText(R.string.assistant_new_chat)
+            isAllCaps = false
+            setBackgroundColor(0)
+            setTextColor(context.getColor(R.color.accent))
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(dp(8), 0, 0, 0)
+            setOnClickListener { host?.onAssistantNewChat() }
+        }
+        val header = LinearLayout(context)
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        header.addView(newChat, LinearLayout.LayoutParams(WRAP_CONTENT, dp(36)))
+        card.addView(header)
 
         conversation.setTextColor(onSurface)
         conversation.textSize = 15f
@@ -168,7 +186,9 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
         val bottom = maxOf(bars.bottom, keyboard)
         (card.layoutParams as LayoutParams).setMargins(bars.left + dp(8), bars.top + dp(8), bars.right + dp(8), bottom + dp(8))
         // The conversation scrolls instead of pushing the input row off the screen.
-        val available = (height - bars.top - bottom).takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val total = height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val available = (total - bars.top - bottom).coerceAtLeast(total / 3)
+        availableHeight = available
         scroll.layoutParams.height = WRAP_CONTENT
         scroll.post {
             val max = available / 3
@@ -208,7 +228,8 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
         if (transcript.isNotEmpty()) transcript.append("\n\n")
         transcript.append(text)
         conversation.text = transcript
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        // fullScroll would move the focus out of the input field and close the keyboard.
+        scroll.post { scroll.scrollTo(0, conversation.height) }
         applyInsetsLater()
     }
 
@@ -216,7 +237,7 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
         scroll.layoutParams.height = WRAP_CONTENT
         scroll.requestLayout()
         scroll.post {
-            val max = (rootView?.height ?: resources.displayMetrics.heightPixels) / 3
+            val max = (availableHeight.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels) / 3
             if (scroll.height > max) {
                 scroll.layoutParams.height = max
                 scroll.requestLayout()
