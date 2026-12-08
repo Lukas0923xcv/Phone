@@ -125,6 +125,18 @@ class HomeActivity :
     private val addedPackages = HashSet<Pair<String, Long>>()
 
     private val claudeListener: () -> Unit = { focusChanged() }
+
+    /**
+     * Asking Android for the wallpaper's colours takes a call to the system, which made every
+     * return to the home screen slower. Android says when they change instead.
+     */
+    private var wallpaperChanged = false
+    private var resumed = false
+    private val wallpaperListener = WallpaperManager.OnColorsChangedListener { _, which ->
+        if (which and WallpaperManager.FLAG_SYSTEM != 0) {
+            if (resumed) followWallpaper() else wallpaperChanged = true
+        }
+    }
     private val focusTick = Runnable { focusChanged() }
 
     private lateinit var homeStyle: IconStyle
@@ -178,6 +190,11 @@ class HomeActivity :
 
         readWallpaperTone()
         restyle()
+        try {
+            getSystemService(WallpaperManager::class.java)?.addOnColorsChangedListener(wallpaperListener, handler)
+        } catch (e: Exception) {
+            // Without the listener the tone is read once per start of the home screen.
+        }
 
         app.prefs.store.registerOnSharedPreferenceChangeListener(prefsListener)
         app.layouts.onChangedElsewhere = { restyle() }
@@ -210,19 +227,20 @@ class HomeActivity :
     override fun onResume() {
         super.onResume()
         if (!ready) return
+        resumed = true
         showContent()
         keepOrRevert.onResume()
-        val wasDark = darkText
-        val wasColor = app.icons.wallpaperColor
-        readWallpaperTone()
-        val iconsFollowWallpaper = app.prefs.iconTint == Prefs.TINT_WALLPAPER
-        if (wasDark != darkText || (iconsFollowWallpaper && wasColor != app.icons.wallpaperColor)) restyle()
+        if (wallpaperChanged) {
+            wallpaperChanged = false
+            followWallpaper()
+        }
         // The API key is set in the settings screen, which does not tell this screen.
         updateAssistantBar()
         focusChanged()
     }
 
     override fun onPause() {
+        resumed = false
         if (ready) {
             keepOrRevert.onPause()
             hideContentUnderCover()
@@ -249,7 +267,8 @@ class HomeActivity :
     private fun showContent() {
         ownOverlayOpening = false
         dragLayer.animate().cancel()
-        if (dragLayer.alpha < 1f) dragLayer.animate().alpha(1f).setDuration(120).withLayer().start()
+        // At once: a fade-in made the icons appear late on every return and felt like lag.
+        dragLayer.alpha = 1f
     }
 
     override fun onStop() {
@@ -270,6 +289,11 @@ class HomeActivity :
             handler.removeCallbacksAndMessages(null)
             assistant.destroy()
             app.claude.listeners.remove(claudeListener)
+            try {
+                getSystemService(WallpaperManager::class.java)?.removeOnColorsChangedListener(wallpaperListener)
+            } catch (e: Exception) {
+                // Nothing was registered.
+            }
             app.apps.removeListener(this)
             app.prefs.store.unregisterOnSharedPreferenceChangeListener(prefsListener)
             app.layouts.onChangedElsewhere = null
@@ -454,6 +478,14 @@ class HomeActivity :
     /** The part of the screen that the status and navigation bars leave free. */
     private fun safeArea(): Rect =
         Rect(bars.left, bars.top, dragLayer.width - bars.right, dragLayer.height - bars.bottom)
+
+    private fun followWallpaper() {
+        val wasDark = darkText
+        val wasColor = app.icons.wallpaperColor
+        readWallpaperTone()
+        val iconsFollowWallpaper = app.prefs.iconTint == Prefs.TINT_WALLPAPER
+        if (wasDark != darkText || (iconsFollowWallpaper && wasColor != app.icons.wallpaperColor)) restyle()
+    }
 
     /** Light wallpapers get dark labels and dark status bar icons. */
     private fun readWallpaperTone() {
