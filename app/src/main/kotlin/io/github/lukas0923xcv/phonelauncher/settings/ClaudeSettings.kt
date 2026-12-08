@@ -375,22 +375,10 @@ class ClaudeSettings(private val screen: SettingsActivity) {
     // Backup
 
     /** The rules, focus times and switches for the backup file. Never the API key. */
-    fun exportExtras(): JSONObject = JSONObject()
-        .put("rules", NotificationRule.listToJson(app.claude.rules()))
-        .put("focus", FocusTime.listToJson(app.claude.focusTimes()))
-        .put("assistant", app.prefs.assistantEnabled)
-        .put("autoSort", app.prefs.autoSort)
-        .put("cleanup", app.prefs.cleanupEnabled)
-        .put("askClaude", app.prefs.askClaudeAboutUnknown)
+    fun exportExtras(): JSONObject = BackupFile.extras(app.prefs, app.claude.rules(), app.claude.focusTimes())
 
-    fun importExtras(json: JSONObject) {
-        json.optJSONArray("rules")?.let { app.claude.setRules(NotificationRule.listFromJson(it)) }
-        json.optJSONArray("focus")?.let { app.claude.setFocusTimes(FocusTime.listFromJson(it)) }
-        if (json.has("assistant")) app.prefs.assistantEnabled = json.optBoolean("assistant")
-        if (json.has("autoSort")) app.prefs.autoSort = json.optBoolean("autoSort")
-        if (json.has("cleanup")) app.prefs.cleanupEnabled = json.optBoolean("cleanup")
-        if (json.has("askClaude")) app.prefs.askClaudeAboutUnknown = json.optBoolean("askClaude")
-    }
+    fun importExtras(json: JSONObject) =
+        BackupFile.applyExtras(json, app.prefs, app.claude::setRules, app.claude::setFocusTimes)
 
     private fun message(title: Int, text: Int) {
         AlertDialog.Builder(screen).setTitle(title).setMessage(text).setPositiveButton(android.R.string.ok, null).show()

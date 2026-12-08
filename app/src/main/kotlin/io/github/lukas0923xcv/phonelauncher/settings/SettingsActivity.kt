@@ -36,8 +36,6 @@ import io.github.lukas0923xcv.phonelauncher.ui.dp
 import io.github.lukas0923xcv.phonelauncher.ui.isNightMode
 import io.github.lukas0923xcv.phonelauncher.ui.stepperRow
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
 import java.text.DateFormat
 import java.util.Date
 
@@ -452,7 +450,7 @@ class SettingsActivity : Activity() {
 
     private fun export(uri: Uri) {
         // The rules and focus times travel along. The API key never leaves the phone this way.
-        val json = JSONObject(LayoutJson.encode(app.layouts.layout)).put(EXTRAS, claude.exportExtras()).toString(2)
+        val json = BackupFile.write(app.layouts.layout, claude.exportExtras())
         val written = try {
             // "wt" empties an existing file first, so no tail of a longer old version stays behind.
             contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray(Charsets.UTF_8)) } != null
@@ -464,38 +462,16 @@ class SettingsActivity : Activity() {
 
     private fun import(uri: Uri) {
         val text = try {
-            contentResolver.openInputStream(uri)?.use { readLimited(it) }
+            contentResolver.openInputStream(uri)?.use { BackupFile.readLimited(it) }
         } catch (e: Exception) {
             null
         }
-        val imported = try {
-            text?.let { LayoutJson.decode(it) }
-        } catch (e: Exception) {
-            null
-        }
-        if (text == null || imported == null) {
+        val content = BackupFile.read(text)
+        if (content == null) {
             toast(R.string.import_failed)
             return
         }
-        val extras = try {
-            JSONObject(text).optJSONObject(EXTRAS)
-        } catch (e: Exception) {
-            null
-        }
-        confirmReplace(imported, extras)
-    }
-
-    /** Reads the text of a file, or null when it is far too large to be an arrangement. */
-    private fun readLimited(input: InputStream): String? {
-        val buffer = ByteArrayOutputStream()
-        val chunk = ByteArray(8192)
-        while (true) {
-            val read = input.read(chunk)
-            if (read < 0) break
-            buffer.write(chunk, 0, read)
-            if (buffer.size() > MAX_IMPORT_BYTES) return null
-        }
-        return buffer.toString("UTF-8")
+        confirmReplace(content.layout, content.extras)
     }
 
     private fun choosePrevious() {
@@ -562,8 +538,6 @@ class SettingsActivity : Activity() {
         const val REQUEST_EXPORT = 301
         const val REQUEST_IMPORT = 302
         const val EXPORT_NAME = "phone-launcher-arrangement.json"
-        const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
         const val ICON_SIZE_STEP = 4
-        const val EXTRAS = "claude"
     }
 }

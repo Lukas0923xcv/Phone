@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /** The launcher's own settings. The grid size lives in the layout file, because it defines what the positions mean. */
-class Prefs(context: Context) : LauncherSettings {
+class Prefs(context: Context) : LauncherSettings, ClaudeSwitches {
 
     val store: SharedPreferences = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -47,12 +47,12 @@ class Prefs(context: Context) : LauncherSettings {
         set(value) = store.edit().putString(KEY_ICON_TINT, value).apply()
 
     /** Learn on the phone from swiped-away and opened notifications, and remove what looks unwanted. */
-    var localFilter: Boolean
+    override var localFilter: Boolean
         get() = store.getBoolean(KEY_LOCAL_FILTER, true)
         set(value) = store.edit().putBoolean(KEY_LOCAL_FILTER, value).apply()
 
     /** The Claude bar on the home screen. Off until the user switches it on. */
-    var assistantEnabled: Boolean
+    override var assistantEnabled: Boolean
         get() = store.getBoolean(KEY_ASSISTANT, false)
         set(value) = store.edit().putBoolean(KEY_ASSISTANT, value).apply()
 
@@ -62,12 +62,12 @@ class Prefs(context: Context) : LauncherSettings {
         set(value) = store.edit().putBoolean(KEY_AUTO_SORT, value).apply()
 
     /** Notifications are cleaned up by the user's rules. Needs notification access as well. */
-    var cleanupEnabled: Boolean
+    override var cleanupEnabled: Boolean
         get() = store.getBoolean(KEY_CLEANUP, false)
         set(value) = store.edit().putBoolean(KEY_CLEANUP, value).apply()
 
     /** Notifications that no rule covers are shown to Claude, which decides. */
-    var askClaudeAboutUnknown: Boolean
+    override var askClaudeAboutUnknown: Boolean
         get() = store.getBoolean(KEY_ASK_CLAUDE, false)
         set(value) = store.edit().putBoolean(KEY_ASK_CLAUDE, value).apply()
 
