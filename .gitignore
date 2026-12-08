@@ -18,3 +18,7 @@ captures/
 # OS
 .DS_Store
 Thumbs.db
+
+# Python leaves these next to the test scripts.
+__pycache__/
+*.pyc

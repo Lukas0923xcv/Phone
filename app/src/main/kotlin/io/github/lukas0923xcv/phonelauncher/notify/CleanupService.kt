@@ -11,6 +11,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeClient
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeData
+import io.github.lukas0923xcv.phonelauncher.ai.ClaudeEndpoint
 import io.github.lukas0923xcv.phonelauncher.launcherApp
 import org.json.JSONArray
 import java.lang.ref.WeakReference
@@ -153,7 +154,8 @@ class CleanupService : NotificationListenerService() {
                     "Answer with REMOVE or KEEP on the first line."
                 val messages = JSONArray().put(ClaudeClient.userText(prompt))
                 val answer = ClaudeClient.textOf(
-                    ClaudeClient(key).send(ClaudeClient.Model.FAST, "You sort phone notifications for one user.", messages),
+                    ClaudeClient(key, ClaudeEndpoint.of(this))
+                        .send(ClaudeClient.Model.FAST, "You sort phone notifications for one user.", messages),
                 )
                 if (answer.trimStart().uppercase().startsWith("REMOVE")) {
                     val still = activeNotifications?.firstOrNull { it.key == sbn.key } ?: return@execute

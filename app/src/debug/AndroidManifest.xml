@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        Only in the debug build: the emulator tests talk to a stand-in for Claude on the machine
+        the emulator runs on, over plain HTTP. The release build has no such exception, so it
+        can only ever talk HTTPS.
+    -->
+    <application android:networkSecurityConfig="@xml/debug_network" />
+
+</manifest>

@@ -36,6 +36,11 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      # The emulator jobs test the chat against this stand-in for the Claude API. It checks itself first:
+      # a stand-in that accepts what the real API refuses would make those tests worthless.
+      - name: Self-test of the stand-in for Claude
+        run: python3 ci/fake_claude.py
+
       - name: Unit tests and lint
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug
 

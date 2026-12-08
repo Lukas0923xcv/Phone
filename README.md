@@ -207,15 +207,30 @@ For a local build, install JDK 17 and the Android SDK with platform 36 and run `
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 323 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times.
+`./gradlew testDebugUnitTest` runs 484 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times.
+
+Some of them try things at random, with fixed seeds so that a failure repeats. One makes up 3000 home screens and for each an answer from Claude that names items twice, names things that do not exist, asks for cells outside the grid and empties folders. Another does 48 000 steps by hand in random order (dropping, moving, folders, removing, a new grid size, pages). After every step the rules of the home screen are checked: no two items share a cell, nothing lies outside the grid, no item is in two places, a folder holds at least two apps, and nothing is gone that was not removed. A third damages 1500 arrangement files value by value and expects each to be read as a sound home screen or refused. The first of these found two faults in applying an arrangement from Claude, both fixed: a folder could be left with one app or none, and the last app of a folder could end up in two places.
 
 The chat with Claude is tested against a stand-in (`FakeClaude`) that answers from a script and refuses a request the real API would refuse: reasoning from an earlier answer sent back under a different model, tool list or history. The HTTP client is tested against a small server on the same machine, with the status codes and bodies the API sends for a wrong key, missing credit, overload and a cut-off answer. No test talks to the real API, so none needs a key.
 
-`ci/smoke_test.py` drives an Android emulator through `adb` and uses the app with taps, drags and the home button. It has 18 steps.
+`ci/smoke_test.py` drives an Android emulator through `adb` and uses the app with taps, drags and the home button. It has 26 steps.
 
 Nine are about the safety switch: installing changes nothing, the switch screen shows off, switching on with Keep and off again, the Switch back button, a single crash, two crashes, three starts that never reach the screen, a question nobody answers, and the Quick Settings tile in both directions.
 
 The other nine are about the home screen: the app list with search and the home button, drag and drop between the app list, pages, a folder, the dock and the bar that removes icons, a widget with its menu and a new size, the grid size with a return to the earlier arrangement, hiding an app, a restart and an update over the installed app, double tap to lock, and two steps that record the arrangement before the safety steps and compare it at the end.
+
+Eight steps are about Claude and the notification cleanup:
+
+- The API key is typed into the settings, is not shown while typed and does not lie in the app's storage in clear text. The bar appears on the home screen and covers no icon.
+- A request, the proposal with its preview, Apply and Undo. Nothing changes before Apply.
+- A request the larger model answers, followed by two more in the same chat. This is the sequence that ended in an error on a phone.
+- Seven refusals of the API (wrong key, overload, no credit, a server error, a cut-off answer, a declined request, an invalid request), each with the text the panel shows for it, then a request that works and New chat.
+- Typing, the delete key and Enter, also while Claude is still answering and without a tap on the field in between. Where Android tells the test where the keys of the on-screen keyboard are, it taps those too, delete included.
+- A wallpaper from the photos: the launcher says it has no access, Apply brings Android's question, and after Allow the same request runs again by itself, finds the photo by its date and sets it. The test then reads the colour of the wallpaper from the screen.
+- The cleanup: a notification that is swiped away is counted and teaches the filter, a login code that is swiped away teaches nothing, a rule made by chat removes what it names and leaves a login code alone, and with Claude asked an offer goes while a chat message and a login code are never sent to Claude.
+- After a restart and an update of the app the key is still stored, Claude answers, Android has connected the cleanup again and the rule still holds.
+
+These steps talk to `ci/fake_claude.py`, a stand-in for the Claude API that runs next to the emulator. It answers from a script and refuses what the real API refuses: a wrong key, a missing version header, an unknown model, parameters the current models reject, a tool call without its result, and reasoning sent back under another model, tool list or history. Every refusal fails the step. Only the debug build can be pointed at the stand-in. It reads the address from a file in its own storage and accepts nothing but plain HTTP to the machine it runs on. The release build has no such file and no exception for plain HTTP, so the steps are skipped there.
 
 The app list step also measures three things: the pages, the dock and the app list keep clear of the status bar and the navigation bar, the open app list covers the home screen completely, and the status bar stays readable above it.
 
@@ -238,7 +253,9 @@ Not tested as of that date:
 
 - A real phone. The emulators run Google's Android with Pixel Launcher as the previous home screen. Nothing OS brings its own home app and app switcher.
 - Android 15.
-- Anything that talks to Claude. The emulator tests run without an API key, so the bar, the cleanup with Claude, the wallpaper search and the sorting of new apps are untested. Only the parts that run on the phone alone (applying an arrangement, the notification rules, focus times) have unit tests.
+- The real Claude API. Every test talks to the stand-in, so what the real models answer, how long they take and what a request costs are untested. The sorting of new apps into folders and voice input have no emulator step.
+- A tap on a notification. The test posts notifications through Android's shell, and those report no tap. What a tap teaches the filter has unit tests only.
+- The keyboard of a real phone. The emulators have Google's keyboard. The input field of the Claude panel misbehaved on a Nothing phone with its own keyboard, and the test cannot reproduce that.
 - The German texts and the dark design on a screen. The emulators run in English and in the light design.
 - Icon packs on a device. The reader for `appfilter.xml` has unit tests.
 - Requests from other apps to add a shortcut or a widget.

@@ -74,10 +74,13 @@ object ArrangementBuilder {
             return children
         }
 
-        /** A folder with fewer than two apps is no folder: it becomes its one app, or nothing. */
+        /**
+         * A folder with fewer than two apps is no folder: it becomes its one app, or nothing. That
+         * app then has its place, so an entry further down that names it again must not take it.
+         */
         fun settle(folder: FolderItem): HomeItem? = when (folder.children.size) {
             0 -> null
-            1 -> folder.children.removeAt(0)
+            1 -> folder.children.removeAt(0).also { used.add(it) }
             else -> folder
         }
 
@@ -146,6 +149,9 @@ object ArrangementBuilder {
             used.add(item)
             layout.placeAnywhere(item, page.coerceIn(0, layout.pageCount - 1))
         }
+        // An entry can put a folder somewhere and a later entry take apps out of it. What is left
+        // with fewer than two apps is no folder any more.
+        for (folder in layout.items.filterIsInstance<FolderItem>()) layout.dissolveIfSmall(folder)
         layout.trimEmptyPages()
         return Result(unknown.distinct())
     }

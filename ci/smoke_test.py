@@ -11,6 +11,7 @@ folders, the dock, widgets, settings, a restart and an update). Every step
 leaves screenshots in the output directory. Exit code 0 means no step failed.
 """
 
+import calendar
 import math
 import os
 import re
@@ -20,6 +21,10 @@ import sys
 import time
 import traceback
 import xml.etree.ElementTree as ET
+import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_claude  # noqa: E402  (the stand-in for the Claude API, next to this file)
 
 NAMESPACE = "io.github.lukas0923xcv.phonelauncher"
 # The debug build unless SMOKE_APP_ID names another one. The release build has no ".debug" at the end.
@@ -29,6 +34,10 @@ DEBUG_BUILD = APP_ID.endswith(".debug")
 SWITCH_SCREEN = f"{APP_ID}/{NAMESPACE}.safety.SwitchActivity"
 TILE = f"{APP_ID}/{NAMESPACE}.safety.SwitchTileService"
 LOCK_SERVICE = f"{APP_ID}/{NAMESPACE}.home.LockService"
+CLEANUP_SERVICE = f"{APP_ID}/{NAMESPACE}.notify.CleanupService"
+# Typed into the settings like a real key. It only ever reaches the stand-in on this machine.
+CLAUDE_KEY = "sk-ant-smoke-test-0000000000000000"
+INPUT_HINT = "Ask Claude\u2026"
 LABEL = "Phone Launcher"
 
 # The grid of a fresh install.
@@ -140,6 +149,67 @@ class Home:
 
     def has_text(self, text):
         return any(n.text == text for n in self.nodes)
+
+
+class Panel:
+    """The Claude panel over the home screen, picked out of a dump of the screen."""
+
+    def __init__(self, nodes):
+        own = [n for n in nodes if n.pkg == APP_ID]
+        self.input = next((n for n in own if n.cls == "android.widget.EditText"), None)
+        self.send = next((n for n in own if n.desc == "Send"), None)
+        self.is_open = self.input is not None and self.send is not None
+
+        def button(label):
+            return next((n for n in own if n.cls == "android.widget.Button" and n.text == label), None)
+
+        self.apply = button("Apply")
+        self.cancel = button("Cancel")
+        self.undo = button("Undo")
+        self.new_chat = button("New chat")
+        scroll = next((n for n in own if n.cls == "android.widget.ScrollView"), None)
+        lines = [n.text for n in scroll.walk() if n.cls == "android.widget.TextView"] if scroll is not None else []
+        self.conversation = lines[0] if lines else ""
+        self.busy = any(n.text == "Claude is working on it" for n in own)
+        self.preview = [n.text[2:] for n in own if n.text.startswith("\u2022 ")]
+        # An empty field reports its hint as its text.
+        typed = self.input.text if self.input is not None else ""
+        self.typed = "" if typed == INPUT_HINT else typed
+
+    def after(self, request):
+        """What the conversation says after the last time the user said this."""
+        lower = self.conversation.lower()
+        position = lower.rfind(request.lower())
+        return self.conversation[position + len(request):] if position >= 0 else ""
+
+
+def write_png(path, width, height, colour):
+    """A picture of one colour, small enough to write without a library."""
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    row = b"\x00" + bytes(colour) * width
+    with open(path, "wb") as handle:
+        handle.write(b"\x89PNG\r\n\x1a\n")
+        handle.write(chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)))
+        handle.write(chunk(b"IDAT", zlib.compress(row * height, 9)))
+        handle.write(chunk(b"IEND", b""))
+
+
+def close_to(a, b, tolerance=45):
+    return all(abs(x - y) <= tolerance for x, y in zip(a, b))
+
+
+def free_cells(home):
+    """The centres of all free cells of the page."""
+    points = []
+    for row in range(ROWS):
+        for col in range(COLUMNS):
+            point = cell_center(home.page, col, row)
+            if not any(child.contains(point) for child in home.page.children):
+                points.append(point)
+    return points
 
 
 def bar_problems(home, height, density, three_buttons):
@@ -825,10 +895,207 @@ class Device:
         self.open_home_menu("Launcher settings")
         self.wait_until(lambda: "SettingsActivity" in self.resumed(), "the launcher settings to open")
         # The screen keeps its scroll position between visits. Start from the top.
+        self.settings_top()
+
+    def settings_top(self):
         x = self.width // 2
-        for _ in range(2):
+        for _ in range(4):
             self.sh(f"input swipe {x} {int(self.height * 0.3)} {x} {int(self.height * 0.8)} 150")
         time.sleep(1)
+
+    def settings_find(self, predicate, what):
+        """Looks through the whole settings screen from its top, wherever it was scrolled to before."""
+        self.settings_top()
+        return self.find_scrolling(predicate, what, swipes=16)
+
+    # the Claude panel
+
+    def panel(self):
+        return Panel(self.dump())
+
+    def wait_panel(self, pick, what, timeout=30):
+        """Waits until the Claude panel is open and pick(panel) is true, and returns the panel."""
+        deadline = time.time() + timeout
+        nodes = []
+        while time.time() < deadline:
+            nodes = self.dump()
+            self.dismiss_not_responding(nodes)
+            panel = Panel(nodes)
+            if panel.is_open and pick(panel):
+                return panel
+            time.sleep(0.5)
+        raise Failed(f"did not find {what}. On screen: {self.texts(nodes)}")
+
+    def open_panel(self, new_chat=False):
+        home = self.go_home()
+        bar = next((n for n in home.nodes if n.text == "Ask Claude" and n.pkg == APP_ID), None)
+        if bar is None:
+            raise Failed("the bar 'Ask Claude' is not on the home screen")
+        self.tap(bar)
+        panel = self.wait_panel(lambda p: True, "the Claude panel after a tap on its bar")
+        if new_chat:
+            self.tap(panel.new_chat)
+            panel = self.wait_panel(lambda p: p.conversation == "" and not p.busy, "an empty conversation after 'New chat'")
+        return panel
+
+    def type_text(self, words):
+        # The shell's input command takes %s for a space.
+        self.sh("input text '" + words.replace(" ", "%s") + "'")
+
+    def ask(self, words, by="button"):
+        """Types a request into the open panel and sends it, with the Send button or the Enter key."""
+        panel = self.wait_panel(lambda p: True, "the Claude panel")
+        self.tap(panel.input)
+        time.sleep(0.4)
+        self.type_text(words)
+        panel = self.wait_panel(lambda p: p.typed.lower() == words.lower(), f"'{words}' in the input field")
+        if by == "enter":
+            self.sh("input keyevent KEYCODE_ENTER")
+        else:
+            self.tap(panel.send)
+
+    def dump_windows(self):
+        """Every node of every window, the keyboard's included. Empty where Android cannot do that."""
+        out = self.sh("uiautomator dump --windows /sdcard/smoke_windows.xml 2>&1")
+        if "dumped to" not in out:
+            return []
+        xml = self.adb("exec-out", "cat", "/sdcard/smoke_windows.xml").decode("utf-8", "replace")
+        try:
+            root = ET.fromstring(xml)
+        except ET.ParseError:
+            return []
+        nodes = []
+        for hierarchy in root.iter("hierarchy"):
+            for element in hierarchy.findall("node"):
+                nodes.extend(Node(element, None).walk())
+        return nodes
+
+    def keyboard_keys(self):
+        """The keys of the on-screen keyboard by what they say, as far as the keyboard tells."""
+        keys = {}
+        for node in self.dump_windows():
+            if "inputmethod" not in node.pkg or node.box[3] <= node.box[1]:
+                continue
+            for label in (node.desc, node.text):
+                if label and label.lower() not in keys:
+                    keys[label.lower()] = node
+        return keys
+
+    # the settings of the launcher
+
+    def setting_value(self, title):
+        """The small line under a row of the launcher settings, which have to be open."""
+        row = self.settings_find(lambda n: n.text == title and n.pkg == APP_ID, f"the row '{title}' in the settings")
+        siblings = row.parent.children if row.parent is not None else []
+        values = [n.text for n in siblings if n is not row and n.text]
+        return values[0] if values else ""
+
+    def setting_switch(self, label, on):
+        """Sets a switch of the launcher settings, which have to be open."""
+        def named(n):
+            # Some versions of Android add the state ("ON") to what a switch says.
+            return n.cls == "android.widget.Switch" and (n.text == label or n.text.startswith(label + " "))
+
+        switch = self.settings_find(named, f"the switch '{label}'")
+        if switch.checked != on:
+            self.tap(switch)
+            self.wait_node(lambda n: named(n) and n.checked == on,
+                           f"the switch '{label}' to turn {'on' if on else 'off'}")
+
+    def cleanup_counts(self):
+        """What the settings say the notification cleanup has seen: (seen, swiped, opened, learned from)."""
+        self.open_settings()
+        status = self.settings_find(
+            lambda n: n.pkg == APP_ID and (n.text.startswith("Running.") or n.text.startswith("Notification access")),
+            "the note about the state of the cleanup")
+        if not status.text.startswith("Running."):
+            raise Failed(f"the settings do not say the cleanup is running: {status.text}")
+        numbers = [int(x) for x in re.findall(r"\d+", status.text)]
+        learned = self.settings_find(lambda n: n.pkg == APP_ID and n.text.startswith("Learned from"),
+                                     "the note about what the filter has learned")
+        return numbers[0], numbers[1], numbers[2], int(re.search(r"\d+", learned.text).group())
+
+    # notifications
+
+    def post_notification(self, tag, title, text, style=""):
+        out = self.sh(f"cmd notification post {style} -t '{title}' {tag} '{text}'")
+        if "posting" not in out:
+            raise Failed(f"Android did not post the test notification: {out.strip()[:300]}")
+
+    def active_notifications(self):
+        """The keys of the notifications that are showing."""
+        return self.sh("cmd notification list")
+
+    def listener_bound(self):
+        out = self.sh("dumpsys notification", timeout=60)
+        start = out.find("Live notification listeners")
+        return start >= 0 and "notify.CleanupService" in out[start:start + 2500]
+
+    def swipe_notification_away(self, tag, title):
+        for direction in (1, -1):
+            self.sh("cmd statusbar expand-notifications")
+            time.sleep(1.5)
+            node = self.wait_node(lambda n: n.text == title and n.pkg != APP_ID,
+                                  f"the notification '{title}' in the shade")
+            x, y = node.center()
+            end = self.width - 5 if direction > 0 else 5
+            self.sh(f"input swipe {x} {y} {end} {y} 200")
+            time.sleep(1.5)
+            gone = f"|{tag}|" not in self.active_notifications()
+            self.sh("cmd statusbar collapse")
+            time.sleep(1)
+            if gone:
+                return
+        raise Failed(f"the notification '{title}' could not be swiped away")
+
+
+class ClaudeTest:
+    """What the Claude steps share: the stand-in for the API and whether the launcher was set up for it."""
+
+    def __init__(self):
+        self.fake = None
+        self.ready = False
+
+    def start(self, d):
+        self.fake = fake_claude.FakeClaude(CLAUDE_KEY)
+        port = self.fake.start()
+        probe = "printf 'GET /ping HTTP/1.0\\r\\n\\r\\n' | nc -w 5 {} " + str(port)
+        # 10.0.2.2 is the emulator's name for the machine it runs on.
+        host = "10.0.2.2"
+        if "pong" not in d.sh(probe.format(host)):
+            d.adb("reverse", f"tcp:{port}", f"tcp:{port}")
+            if "pong" in d.sh(probe.format("127.0.0.1")):
+                host = "127.0.0.1"
+            else:
+                d.log("the stand-in for Claude did not answer a probe from the emulator; trying 10.0.2.2 anyway")
+        url = f"http://{host}:{port}/v1/messages"
+        d.sh(f"run-as {APP_ID} sh -c 'mkdir -p files && echo {url} > files/debug-endpoint'")
+        if d.sh(f"run-as {APP_ID} cat files/debug-endpoint").strip() != url:
+            raise Failed("could not point the launcher at the stand-in for Claude")
+        d.log(f"the launcher talks to the stand-in for Claude at {url}")
+
+    def need(self):
+        """The stand-in, emptied for a new step."""
+        if not DEBUG_BUILD:
+            raise Skipped("only the debug build can be pointed at a stand-in for Claude")
+        if not self.ready:
+            raise Failed("the step that sets Claude up did not pass, so this one cannot run")
+        self.fake.clear()
+        self.fake.on_notification = lambda request: "KEEP"
+        self.fake.on_photo = lambda request: "1"
+        return self.fake
+
+    def check(self):
+        """Fails when the launcher sent something the real API would have refused."""
+        problems = self.fake.take_problems()
+        if problems:
+            raise Failed("the stand-in for Claude refused or missed something: " + "; ".join(problems))
+
+
+def expect_models(fake, expected):
+    models = [r.model for r in fake.chats]
+    if models != expected:
+        raise Failed(f"the requests went to {models} instead of {expected}")
 
 
 # The steps. Each one says whether it needs the launcher on or off when it starts.
@@ -1470,6 +1737,598 @@ def step_arrangement_kept(d, expected):
     d.switch_off()
 
 
+def step_claude_setup(d, claude):
+    if not DEBUG_BUILD:
+        raise Skipped("only the debug build can be pointed at a stand-in for Claude")
+    claude.start(d)
+    d.sh("settings put secure show_ime_with_hard_keyboard 1")
+
+    d.open_settings()
+    if d.setting_value("API key") != "Not set":
+        raise Failed("a fresh install already claims to have an API key")
+    d.tap(d.settings_find(lambda n: n.text == "API key" and n.pkg == APP_ID, "the row 'API key'"))
+    field = d.wait_node(lambda n: n.cls == "android.widget.EditText" and n.pkg == APP_ID, "the field for the API key")
+    d.tap(field)
+    time.sleep(0.8)
+    d.sh(f"input text {CLAUDE_KEY}")
+    time.sleep(0.8)
+    shown = next((n.text for n in d.dump() if n.cls == "android.widget.EditText" and n.pkg == APP_ID), "")
+    if CLAUDE_KEY in shown:
+        raise Failed("the API key is shown in clear text while it is typed")
+    d.shot("api-key-dialog")
+    d.tap(d.wait_node(lambda n: n.text.lower() == "save" and n.cls.endswith("Button"), "the Save button"))
+    time.sleep(1)
+    if d.setting_value("API key") != "Stored, encrypted on this phone":
+        raise Failed(f"after saving, the settings say about the key: {d.setting_value('API key')}")
+    if CLAUDE_KEY in d.sh(f"run-as {APP_ID} sh -c 'cat files/* shared_prefs/* 2>/dev/null'"):
+        raise Failed("the API key lies in the app's storage in clear text")
+
+    d.setting_switch("Claude bar on the home screen", True)
+    d.shot("settings-claude")
+    home = d.go_home()
+    bar = next((n for n in home.nodes if n.text == "Ask Claude" and n.pkg == APP_ID), None)
+    if bar is None:
+        raise Failed("the bar 'Ask Claude' did not appear on the home screen")
+    d.shot("claude-bar")
+    covered = [n.desc for n in home.page_icons() + home.dock_icons()
+               if n.box[1] < bar.box[3] and bar.box[1] < n.box[3] and n.box[0] < bar.box[2] and bar.box[0] < n.box[2]]
+    if covered:
+        raise Failed(f"the bar 'Ask Claude' lies over icons: {covered}")
+    mode = d.sh("settings get secure navigation_mode").strip()
+    problems = bar_problems(home, d.height, d.density, three_buttons=mode == "0")
+    if problems:
+        raise Failed("with the Claude bar the home screen runs under the system bars: " + "; ".join(problems))
+    claude.ready = True
+
+
+def step_claude_request(d, claude):
+    """A request, Claude's proposal, Apply and Undo."""
+    fake = claude.need()
+    home = d.go_home()
+    before = arrangement(home)
+    on_home = home.names()
+    picked = {}
+    words = "put one more app on the first page"
+
+    def place_an_app(request):
+        state = request.first_text
+        listed = re.findall(r'^  (a\d+) "([^"]+)"', state, re.M)
+        placed = set(re.findall(r"\((a\d+)\)", state.split("Installed apps")[0]))
+        names = [name for _, name in listed]
+        for ref, name in listed:
+            if ref not in placed and name not in on_home and names.count(name) == 1:
+                picked["ref"], picked["name"] = ref, name
+                return fake_claude.tool("arrange_home", {"summary": f"{name} on the first page", "pages": [[ref]]})
+        raise AssertionError("the state lists no app that is not on the home screen yet")
+
+    def after_the_tool(request):
+        results = request.tool_results
+        if len(results) != 1 or "Queued" not in str(results[0][1]) or results[0][2]:
+            raise AssertionError(f"the launcher answered the tool call with {results}")
+        return fake_claude.text(f"I would put {picked['name']} on the first page.")
+
+    fake.expect(place_an_app, after_the_tool)
+    d.open_panel(new_chat=True)
+    d.shot("claude-panel")
+    d.ask(words)
+    panel = d.wait_panel(lambda p: p.apply is not None and not p.busy, "Claude's proposal with the Apply button")
+    d.shot("claude-proposal")
+    claude.check()
+    expect_models(fake, [fake_claude.FAST, fake_claude.FAST])
+    first, second = fake.chats
+    if first.user_request.lower() != words:
+        raise Failed(f"Claude was asked {first.user_request!r} instead of {words!r}")
+    for part in ("Home screen:", "Installed apps", "Dock:", "Launcher settings:"):
+        if part not in first.first_text:
+            raise Failed(f"the description of the phone lacks the part '{part}'")
+    if "Earlier in this chat" in first.first_text:
+        raise Failed("a new chat started with an old conversation")
+    if "use_stronger_model" not in first.tool_names or "arrange_home" not in first.tool_names:
+        raise Failed(f"the fast model was offered these tools: {first.tool_names}")
+    if CLAUDE_KEY in json_text(first.body) or CLAUDE_KEY in json_text(second.body):
+        raise Failed("the API key is part of what Claude is told")
+    if len(second.messages) != 3:
+        raise Failed(f"the tool result came back in {len(second.messages)} messages instead of 3")
+    if f"I would put {picked['name']} on the first page." not in panel.conversation or words not in panel.conversation.lower():
+        raise Failed(f"the conversation does not show the request and the answer: {panel.conversation!r}")
+    if len(panel.preview) != 1 or picked["name"] not in panel.preview[0]:
+        raise Failed(f"the preview shows {panel.preview}")
+    behind = Home(d.dump())
+    if behind.valid and behind.page_icon(picked["name"]) is not None:
+        raise Failed("the proposal was carried out before Apply was tapped")
+
+    d.tap(panel.apply)
+    panel = d.wait_panel(lambda p: p.undo is not None and "Done." in p.conversation and p.apply is None,
+                         "the note 'Done.' with the Undo button")
+    d.wait_home(lambda h: h.page_icon(picked["name"]), f"{picked['name']} on the first page after Apply")
+    d.shot("claude-applied")
+
+    d.tap(panel.undo)
+    d.wait_panel(lambda p: p.undo is None and "Taken back." in p.conversation, "the note 'Taken back.'")
+    after = arrangement(d.go_home())
+    d.shot("claude-undone")
+    if after != before:
+        raise Failed(f"Undo did not bring the arrangement back: {after} instead of {before}")
+    claude.check()
+
+
+def json_text(value):
+    import json
+    return json.dumps(value)
+
+
+def step_claude_follow_up(d, claude):
+    """A request the larger model answers, then more requests in the same chat. On a phone this once ended in an error."""
+    fake = claude.need()
+    before = arrangement(d.go_home())
+    large_words, small_words, last_words = "tidy up the whole home screen", "and set a timer for tea", "what did we do so far"
+
+    def hand_over(request):
+        return fake_claude.tool("use_stronger_model", {"reason": "the whole home screen"})
+
+    def large(request):
+        if request.model != fake_claude.STRONG:
+            raise AssertionError(f"after handing over, the request went to {request.model}")
+        if "use_stronger_model" in request.tool_names:
+            raise AssertionError("the larger model was offered the tool that hands over to it")
+        if len(request.messages) != 1:
+            raise AssertionError("the larger model was sent the fast model's turns")
+        return fake_claude.tool("change_launcher_settings", {"show_app_names": False})
+
+    fake.expect(hand_over, large, fake_claude.text("I would hide the app names."))
+    d.open_panel(new_chat=True)
+    d.ask(large_words)
+    panel = d.wait_panel(lambda p: p.apply is not None and not p.busy, "the proposal of the larger model")
+    d.shot("claude-larger-model")
+    claude.check()
+    if "larger model" not in panel.conversation:
+        raise Failed("the panel does not say that the larger model answered")
+    if not any("Show app names" in line and "off" in line for line in panel.preview):
+        raise Failed(f"the preview shows {panel.preview}")
+    d.tap(panel.cancel)
+    d.wait_panel(lambda p: p.apply is None, "the proposal to go away after Cancel")
+
+    def follow_up(request):
+        if request.model != fake_claude.FAST:
+            raise AssertionError(f"the next request went to {request.model}")
+        if len(request.messages) != 1:
+            raise AssertionError("the next request carried Claude's earlier answers along as messages")
+        told = request.first_text.lower()
+        for needed in ("earlier in this chat", large_words, "i would hide the app names.", "cancelled the proposal"):
+            if needed not in told:
+                raise AssertionError(f"the next request does not mention {needed!r}")
+        return fake_claude.tool("set_timer", {"seconds": 90, "label": "Tea"})
+
+    fake.expect(follow_up, fake_claude.text("A timer of 90 seconds."))
+    d.ask(small_words, by="enter")
+    panel = d.wait_panel(lambda p: p.apply is not None and not p.busy and "A timer of 90 seconds." in p.conversation,
+                         "the answer to the request after the large one")
+    d.shot("claude-follow-up")
+    claude.check()
+    if "went wrong" in panel.conversation:
+        raise Failed(f"the follow-up request ended in an error: {panel.after(small_words)!r}")
+    if not any("Timer" in line for line in panel.preview):
+        raise Failed(f"the preview shows {panel.preview}")
+    d.tap(panel.cancel)
+    d.wait_panel(lambda p: p.apply is None, "the proposal to go away after Cancel")
+
+    def recap(request):
+        told = request.first_text.lower()
+        if not (told.find(large_words) < told.find(small_words) < told.rfind(last_words)):
+            raise AssertionError("the earlier requests are not listed in their order")
+        if told.count("cancelled the proposal") != 2:
+            raise AssertionError("the two cancelled proposals are not both on record")
+        return fake_claude.text("Two proposals, both cancelled.")
+
+    fake.expect(recap)
+    d.ask(last_words)
+    d.wait_panel(lambda p: not p.busy and "Two proposals, both cancelled." in p.conversation, "the answer to the third request")
+    claude.check()
+    expect_models(fake, [fake_claude.FAST, fake_claude.STRONG, fake_claude.STRONG,
+                         fake_claude.FAST, fake_claude.FAST, fake_claude.FAST])
+    after = arrangement(d.go_home())
+    if after != before:
+        raise Failed(f"cancelled proposals changed the home screen: {after} instead of {before}")
+
+
+def step_claude_errors(d, claude):
+    """What the API refuses is said in plain words, and the chat goes on afterwards."""
+    fake = claude.need()
+    d.open_panel(new_chat=True)
+    cases = [
+        ("question one", fake_claude.error(401, "authentication_error", "invalid x-api-key"), "The API key was refused"),
+        ("question two", fake_claude.error(529, "overloaded_error", "Overloaded"), "Claude is busy right now"),
+        ("question three", fake_claude.error(400, "invalid_request_error",
+                                             "Your credit balance is too low to access the Anthropic API."), "no credit left"),
+        ("question four", fake_claude.error(500, "api_error", "Internal server error"), "Claude is busy right now"),
+        ("question five", fake_claude.Answer(words="half an ans", stop_reason="max_tokens"), "the answer was cut off"),
+        ("question six", fake_claude.Answer(stop_reason="refusal"), "Claude declined this request"),
+        ("question seven", fake_claude.error(400, "invalid_request_error", "messages: something odd"), "something odd"),
+    ]
+    for words, answer, expected in cases:
+        fake.expect(answer)
+        d.ask(words)
+        d.wait_panel(lambda p: not p.busy and expected in p.after(words), f"'{expected}' after {words}")
+    d.shot("claude-errors")
+    claude.check()
+
+    def after_failures(request):
+        if "Earlier in this chat" in request.first_text:
+            raise AssertionError("requests that failed are told to Claude as if they had been answered")
+        return fake_claude.text("All good again.")
+
+    fake.expect(after_failures)
+    d.ask("question eight")
+    d.wait_panel(lambda p: not p.busy and "All good again." in p.after("question eight"), "an answer after the failures")
+
+    panel = d.panel()
+    d.tap(panel.new_chat)
+    d.wait_panel(lambda p: p.conversation == "", "an empty conversation after 'New chat'")
+
+    def fresh(request):
+        if "Earlier in this chat" in request.first_text or "question eight" in request.first_text:
+            raise AssertionError("'New chat' kept the old conversation")
+        return fake_claude.text("A fresh start.")
+
+    fake.expect(fresh)
+    d.ask("question nine")
+    panel = d.wait_panel(lambda p: not p.busy and "A fresh start." in p.conversation, "an answer in the new chat")
+    if "question eight" in panel.conversation:
+        raise Failed("'New chat' left the old conversation on the screen")
+    claude.check()
+    d.go_home()
+
+
+def step_claude_typing(d, claude):
+    """Typing, deleting and sending in the panel, also while Claude is answering."""
+    fake = claude.need()
+    panel = d.open_panel(new_chat=True)
+    d.tap(panel.input)
+    time.sleep(0.5)
+    d.type_text("helps")
+    d.wait_panel(lambda p: p.typed.lower() == "helps", "'helps' in the input field")
+    d.sh("input keyevent KEYCODE_DEL")
+    d.wait_panel(lambda p: p.typed.lower() == "help", "the delete key to take a letter away")
+
+    fake.expect(fake_claude.text("First answer.", delay=40.0), fake_claude.text("Second answer."))
+    d.sh("input keyevent KEYCODE_ENTER")
+    d.wait_panel(lambda p: p.busy and p.typed == "", "the request on its way and the field empty")
+    # From here on the field is never tapped again: on a phone it took no delete key after a request was sent.
+    d.type_text("tests")
+    d.wait_panel(lambda p: p.typed.lower() == "tests", "typing right after sending, without a tap on the field")
+    d.sh("input keyevent KEYCODE_DEL")
+    panel = d.wait_panel(lambda p: p.typed.lower() == "test", "the delete key right after sending, without a tap on the field")
+    d.shot("claude-typing-while-busy")
+    d.sh("input keyevent KEYCODE_ENTER")
+    panel = d.wait_panel(lambda p: p.typed == "" and "test" in p.conversation.lower().split("help", 1)[-1],
+                         "the second request in the conversation")
+    still_busy = panel.busy and len(fake.chats) == 1
+    if not still_busy:
+        d.log("the first answer came before the second request was sent, so the waiting line was not tried")
+    panel = d.wait_panel(lambda p: not p.busy and "Second answer." in p.conversation,
+                         "both answers, the second for the request sent while Claude was busy", timeout=90)
+    if "First answer." not in panel.conversation:
+        raise Failed("the answer to the first request got lost")
+    asked = [r.user_request.lower() for r in fake.chats]
+    if asked != ["help", "test"]:
+        raise Failed(f"Claude was asked {asked} instead of ['help', 'test']")
+    if "User: help" not in fake.chats[1].first_text and "user: help" not in fake.chats[1].first_text.lower():
+        raise Failed("the second request does not know the first")
+
+    # After the answers, still without a tap.
+    d.type_text("words")
+    d.wait_panel(lambda p: p.typed.lower() == "words", "typing after an answer, without a tap on the field")
+    for _ in range(5):
+        d.sh("input keyevent KEYCODE_DEL")
+    d.wait_panel(lambda p: p.typed == "", "the delete key to empty the field after an answer")
+    claude.check()
+
+    # The keys of the on-screen keyboard, where Android can tell where they are.
+    keys = d.keyboard_keys()
+    delete = keys.get("delete") or keys.get("backspace")
+    letters = [keys.get(letter) for letter in "was"]
+    if delete is None or any(key is None for key in letters):
+        d.log(f"the on-screen keyboard does not tell where its keys are, so they were not tapped. It tells: {sorted(keys)[:40]}")
+        d.go_home()
+        return
+    for key in letters:
+        d.tap(key)
+        time.sleep(0.4)
+    try:
+        d.wait_panel(lambda p: p.typed.lower() == "was", "the letters from the on-screen keyboard", timeout=10)
+    except Failed:
+        d.log(f"taps on the on-screen keyboard did not type 'was' but {d.panel().typed!r}; its keys were not tried further")
+        d.shot("claude-soft-keyboard-odd")
+        d.go_home()
+        return
+    d.tap(delete)
+    d.wait_panel(lambda p: p.typed.lower() == "wa", "the on-screen delete key to take a letter away")
+    fake.expect(fake_claude.text("Third answer."))
+    d.tap(d.panel().send)
+    d.wait_panel(lambda p: not p.busy and "Third answer." in p.conversation, "the answer to the request typed on the screen")
+    # The case from the phone: letters work after sending, the delete key does not.
+    for _ in range(4):
+        keys = d.keyboard_keys()
+        delete = keys.get("delete") or keys.get("backspace")
+        letters = [keys.get(letter) for letter in "as"]
+        if delete is not None and all(key is not None for key in letters):
+            break
+        time.sleep(1.5)
+    else:
+        d.shot("claude-soft-keyboard-gone")
+        raise Failed("the on-screen keyboard went away after a request was sent")
+    for key in letters:
+        d.tap(key)
+        time.sleep(0.4)
+    d.wait_panel(lambda p: p.typed.lower() == "as", "letters from the on-screen keyboard after sending")
+    d.tap(delete)
+    d.wait_panel(lambda p: p.typed.lower() == "a", "the on-screen delete key after sending, without a tap on the field")
+    d.tap(delete)
+    d.wait_panel(lambda p: p.typed == "", "the on-screen delete key to empty the field")
+    d.shot("claude-soft-keyboard")
+    d.log("the on-screen keyboard's own keys were tapped, delete included")
+    claude.check()
+    d.go_home()
+
+
+def step_claude_wallpaper(d, claude):
+    """A wallpaper from the photos: Android's question, the search by date, the sheet of previews, the wallpaper."""
+    fake = claude.need()
+    photos = [("smoke_red.png", (200, 40, 40), "2026-06-10"), ("smoke_green.png", (40, 170, 60), "2026-06-11"),
+              ("smoke_blue.png", (40, 60, 200), "2026-06-12")]
+    green = photos[1][1]
+    for name, colour, day in photos:
+        path = os.path.join(d.out_dir, name)
+        write_png(path, 720, 1280, colour)
+        # A picture file carries no date taken, like one saved from a chat. Its file date is all there is.
+        stamp = calendar.timegm(time.strptime(day + " 12:00", "%Y-%m-%d %H:%M"))
+        os.utime(path, (stamp, stamp))
+        d.adb("push", path, f"/sdcard/Pictures/{name}")
+        # adb is meant to keep the file date. Set it once more on the device, then have Android read the file again.
+        d.sh(f"touch -t {day.replace('-', '')}1200 /sdcard/Pictures/{name}")
+        d.sh(f"content call --uri content://media --method scan_file --arg /sdcard/Pictures/{name}")
+        d.sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/{name}")
+
+    def indexed():
+        out = d.sh("content query --uri content://media/external/images/media --projection _display_name")
+        return all(name in out for name, _, _ in photos)
+
+    try:
+        d.wait_until(indexed, "Android to list the test photos", timeout=40)
+    except Failed:
+        raise Skipped("this emulator did not take the test photos into its gallery")
+    listed = d.sh("content query --uri content://media/external/images/media "
+                  "--projection _display_name:datetaken:date_modified:bucket_display_name")
+    d.log("photos as Android lists them: " + listed.strip()[:600])
+    days = {}
+    for name, _, _ in photos:
+        row = next((line for line in listed.splitlines() if name in line), "")
+        modified = re.search(r"date_modified=(\d+)", row)
+        days[name] = time.strftime("%Y-%m-%d", time.gmtime(int(modified.group(1)))) if modified else "?"
+    if any(days[name] != day for name, _, day in photos):
+        raise Skipped(f"this emulator does not keep the file dates of pictures pushed to it: {days}")
+
+    def look_for_it(request):
+        return fake_claude.tool("find_wallpaper", {
+            "description": "the green one", "from_date": "2026-06-11", "to_date": "2026-06-11", "target": "home"})
+
+    def without_access(request):
+        result = str(request.tool_results[0][1])
+        if "no access" not in result:
+            raise AssertionError(f"without access to the photos the launcher told Claude: {result}")
+        return fake_claude.text("I need access to your photos first.")
+
+    def with_access(request):
+        if request.user_request.lower() != words:
+            raise AssertionError(f"after the grant the launcher asked {request.user_request!r} instead of repeating the request")
+        return look_for_it(request)
+
+    def found(request):
+        result = str(request.tool_results[0][1])
+        if "Found a photo from 2026-06-11" not in result:
+            raise AssertionError(f"the search told Claude: {result}")
+        return fake_claude.text("Here is the green one.")
+
+    def choose(request):
+        if "These are 1 photos" not in request.last_text:
+            raise AssertionError(f"the search by date sent this sheet: {request.last_text[:90]}")
+        return 1
+
+    words = "use the green photo as wallpaper"
+    fake.on_photo = choose
+    fake.expect(look_for_it, without_access)
+    d.open_panel(new_chat=True)
+    d.ask(words)
+    panel = d.wait_panel(lambda p: p.apply is not None and not p.busy, "the proposal to ask for access to the photos")
+    claude.check()
+    if not any("access to your photos" in line for line in panel.preview):
+        raise Failed(f"the preview shows {panel.preview}")
+    if fake.of_kind("photo"):
+        raise Failed("a sheet of photos was sent before access was granted")
+
+    fake.expect(with_access, found)
+    d.tap(panel.apply)
+    allow = d.wait_node(
+        lambda n: n.rid.endswith("permission_allow_all_button") or n.rid.endswith("permission_allow_button")
+        or (n.cls.endswith("Button") and n.text.lower() in ("allow all", "allow")),
+        "Android's question about access to the photos")
+    d.shot("photo-permission")
+    d.tap(allow)
+    panel = d.wait_panel(lambda p: p.apply is not None and not p.busy and "Here is the green one." in p.conversation,
+                         "the proposal with the photo, without asking a second time", timeout=60)
+    d.shot("claude-wallpaper-proposal")
+    claude.check()
+    if "Looking for the photo now" not in panel.conversation:
+        raise Failed("the panel does not say that the search started after the grant")
+    if not any("wallpaper" in line.lower() and "2026-06-11" in line for line in panel.preview):
+        raise Failed(f"the preview shows {panel.preview}")
+    sheets = fake.of_kind("photo")
+    if len(sheets) != 1 or sheets[0].model != fake_claude.FAST:
+        raise Failed(f"{len(sheets)} sheets of photos were sent")
+
+    d.tap(panel.apply)
+    d.wait_panel(lambda p: "Done." in p.conversation, "the note 'Done.' after setting the wallpaper")
+    home = d.go_home()
+    cells = free_cells(home)
+    if d.pixels() is None or not cells:
+        d.log("the screen cannot be read as a picture here, so the wallpaper's colour was not checked")
+        return
+
+    def green_behind_the_icons():
+        screen = d.pixels()
+        return screen is not None and any(close_to(pixel(screen, x, y), green) for x, y in cells)
+
+    try:
+        d.wait_until(green_behind_the_icons, "the green photo as the wallpaper", timeout=40)
+    except Failed:
+        screen = d.pixels()
+        seen = [pixel(screen, x, y) for x, y in cells[:6]] if screen else []
+        raise Failed(f"the wallpaper is not the green photo. Colours at free places: {seen}, wanted about {green}")
+    d.shot("claude-wallpaper")
+
+
+def step_notifications(d, claude):
+    """The cleanup: what it counts, what teaches the filter, a rule made by chat, and asking Claude."""
+    fake = claude.need()
+    d.sh(f"cmd notification allow_listener {CLEANUP_SERVICE}")
+    d.wait_until(d.listener_bound, "Android to connect the cleanup to the notifications", timeout=40)
+    d.open_settings()
+    d.setting_switch("Clean up notifications", True)
+    seen, swiped, opened, learned = d.cleanup_counts()
+    d.shot("settings-cleanup-running")
+    d.log(f"cleanup at the start: {seen} seen, {swiped} swiped away, {opened} opened, learned from {learned}")
+
+    # One notification swiped away counts and teaches.
+    d.post_notification("smoke_digest", "Weekly digest", "Ten new stories for you")
+    d.wait_until(lambda: "|smoke_digest|" in d.active_notifications(), "the test notification to show")
+    d.swipe_notification_away("smoke_digest", "Weekly digest")
+    now = d.cleanup_counts()
+    d.log(f"after one swipe: {now}")
+    if now[0] < seen + 1:
+        raise Failed(f"the cleanup did not see the notification: {now[0]} seen, before {seen}")
+    if now[1] != swiped + 1:
+        raise Failed(f"a notification swiped away was not counted: {now[1]} swiped away, before {swiped}")
+    if now[3] != learned + 1:
+        raise Failed(f"the filter did not learn from a notification swiped away: learned from {now[3]}, before {learned}")
+    d.shot("settings-cleanup-counted")
+
+    # A login code swiped away counts as swiped but teaches nothing.
+    d.post_notification("smoke_code", "Your login code", "Use 482913 to sign in")
+    d.wait_until(lambda: "|smoke_code|" in d.active_notifications(), "the notification with a code to show")
+    d.swipe_notification_away("smoke_code", "Your login code")
+    after_code = d.cleanup_counts()
+    if after_code[1] != swiped + 2 or after_code[3] != learned + 1:
+        raise Failed(f"after swiping a login code away the settings say {after_code}")
+
+    # A rule made by chat removes what it names, and never a login code.
+    fake.expect(
+        fake_claude.tool("add_notification_rule", {"action": "remove", "text_contains": "flash sale", "note": "flash sales"}),
+        fake_claude.text("I would remove flash sales from now on."))
+    d.open_panel(new_chat=True)
+    d.ask("remove flash sale notifications")
+    panel = d.wait_panel(lambda p: p.apply is not None and not p.busy, "the proposal for a notification rule")
+    if not any("flash sales" in line for line in panel.preview):
+        raise Failed(f"the preview shows {panel.preview}")
+    d.tap(panel.apply)
+    d.wait_panel(lambda p: "Done." in p.conversation, "the note 'Done.' after the rule")
+    claude.check()
+    d.go_home()
+    d.post_notification("smoke_sale", "Flash sale", "Up to 70 percent off today")
+    d.wait_until(lambda: "|smoke_sale|" not in d.active_notifications(), "the rule to remove the flash sale", timeout=20)
+    d.post_notification("smoke_sale_code", "Flash sale login", "Your code is 482913")
+    d.post_notification("smoke_bus", "Bus delay", "Line 7 is ten minutes late")
+    time.sleep(6)
+    showing = d.active_notifications()
+    if "|smoke_sale_code|" not in showing:
+        raise Failed("a notification with a login code was removed by a rule")
+    if "|smoke_bus|" not in showing:
+        raise Failed("a notification no rule names was removed")
+    if fake.of_kind("notification"):
+        raise Failed("notifications were sent to Claude although that is switched off")
+
+    d.open_settings()
+    if d.setting_value("Rules") != "1":
+        raise Failed(f"the settings count {d.setting_value('Rules')} rules instead of 1")
+    if d.setting_value("Removed in the last 24 hours") != "1":
+        raise Failed(f"the settings count {d.setting_value('Removed in the last 24 hours')} removed notifications instead of 1")
+    d.tap(d.settings_find(lambda n: n.text == "Removed in the last 24 hours" and n.pkg == APP_ID, "the row of removed notifications"))
+    d.wait_node(lambda n: "Flash sale" in n.text and "Up to 70 percent off today" in n.text, "the removed flash sale in the list")
+    d.shot("settings-removed")
+    d.sh("input keyevent KEYCODE_BACK")
+    time.sleep(1)
+
+    # With Claude asked: an offer goes, a message from a person and a login code are never shown to Claude.
+    d.setting_switch("Ask Claude about notifications no rule covers", True)
+    fake.on_notification = lambda request: "REMOVE" if "Daily deals" in request.first_text else "KEEP"
+    d.go_home()
+    d.post_notification("smoke_deals", "Daily deals", "Everything must go")
+    d.wait_until(lambda: "|smoke_deals|" not in d.active_notifications(), "Claude's answer to remove the offer", timeout=30)
+    d.post_notification("smoke_train", "Train update", "Platform 4 instead of 3")
+    d.post_notification("smoke_chat", "Family", "See you at eight",
+                        style="-S messaging --conversation Family --message 'Anna:See you at eight'")
+    d.post_notification("smoke_code_two", "Verification", "Your code is 771204")
+    if not fake.wait_for(lambda f: any("Train update" in r.first_text for r in f.of_kind("notification")), timeout=30):
+        raise Failed("the notification no rule covers was not shown to Claude")
+    time.sleep(5)
+    asked = [r.first_text for r in fake.of_kind("notification")]
+    showing = d.active_notifications()
+    for tag in ("smoke_train", "smoke_chat", "smoke_code_two"):
+        if f"|{tag}|" not in showing:
+            raise Failed(f"the notification {tag} was removed")
+    if not any("Title: Daily deals" in text and "Text: Everything must go" in text for text in asked):
+        raise Failed("Claude was not told the title and the text of the offer")
+    if any("See you at eight" in text for text in asked):
+        raise Failed("a message from a person was sent to Claude")
+    if any("771204" in text or "482913" in text for text in asked):
+        raise Failed("a login code was sent to Claude")
+    if any(r.model != fake_claude.FAST for r in fake.of_kind("notification")):
+        raise Failed("notifications were sorted by the larger model")
+    claude.check()
+    d.open_settings()
+    if d.setting_value("Removed in the last 24 hours") != "2":
+        raise Failed(f"the settings count {d.setting_value('Removed in the last 24 hours')} removed notifications instead of 2")
+    d.setting_switch("Ask Claude about notifications no rule covers", False)
+    d.go_home()
+
+
+def step_claude_after_update(d, claude):
+    """After a restart and an update of the app: the key is still stored, Claude answers, the cleanup runs."""
+    fake = claude.need()
+    d.open_settings()
+    if d.setting_value("API key") != "Stored, encrypted on this phone":
+        raise Failed(f"after the update the settings say about the key: {d.setting_value('API key')}")
+    if d.setting_value("Rules") != "1":
+        raise Failed("the notification rule did not survive the update")
+
+    def remembers_nothing(request):
+        if "Earlier in this chat" in request.first_text:
+            raise AssertionError("a conversation survived the restart of the app")
+        return fake_claude.text("Still here.")
+
+    fake.expect(remembers_nothing)
+    d.open_panel()
+    d.ask("are you still there")
+    d.wait_panel(lambda p: not p.busy and "Still here." in p.conversation, "an answer from Claude after the update")
+    claude.check()
+    d.go_home()
+
+    # On a phone the cleanup once counted nothing. After an update Android has to connect it again.
+    d.wait_until(d.listener_bound, "Android to connect the cleanup again after the update", timeout=60)
+    seen = d.cleanup_counts()[0]
+    d.post_notification("smoke_after_update", "After the update", "Is anybody listening")
+    d.wait_until(lambda: "|smoke_after_update|" in d.active_notifications(), "the test notification to show")
+    time.sleep(2)
+    now = d.cleanup_counts()[0]
+    if now < seen + 1:
+        raise Failed(f"after the update the cleanup sees no notifications: {now} seen, before {seen}")
+    d.post_notification("smoke_sale_again", "Flash sale", "The rule still holds")
+    d.wait_until(lambda: "|smoke_sale_again|" not in d.active_notifications(),
+                 "the rule to remove a flash sale after the update", timeout=20)
+    d.go_home()
+    # The steps that follow test the safety switch in the state they were written for.
+    d.sh(f"cmd notification disallow_listener {CLEANUP_SERVICE}")
+
+
 def main():
     apk, out_dir = sys.argv[1], sys.argv[2]
     os.makedirs(out_dir, exist_ok=True)
@@ -1495,6 +2354,7 @@ def main():
     d.shot("stock-home-before")
 
     kept = []
+    claude = ClaudeTest()
 
     def remember_arrangement():
         kept.append(arrangement(d.go_home()))
@@ -1513,7 +2373,15 @@ def main():
         ("Widget: add, menu, change size", lambda: step_widget(d), ON),
         ("Settings: grid size, earlier arrangement", lambda: step_settings(d), ON),
         ("Hide an app and show it again", lambda: step_hide(d), ON),
+        ("Claude: API key, the bar on the home screen", lambda: step_claude_setup(d, claude), ON),
+        ("Claude: request, proposal, Apply, Undo", lambda: step_claude_request(d, claude), ON),
+        ("Claude: more requests after one for the larger model", lambda: step_claude_follow_up(d, claude), ON),
+        ("Claude: refusals in plain words, New chat", lambda: step_claude_errors(d, claude), ON),
+        ("Claude: typing, deleting, sending while Claude answers", lambda: step_claude_typing(d, claude), ON),
+        ("Claude: a wallpaper from the photos", lambda: step_claude_wallpaper(d, claude), ON),
+        ("Notifications: counting, learning, a rule, asking Claude", lambda: step_notifications(d, claude), ON),
         ("Arrangement survives a restart and an update", lambda: step_restart_and_update(d, apk), ON),
+        ("Claude and the cleanup after the update", lambda: step_claude_after_update(d, claude), ON),
         ("Double tap switches the display off", lambda: step_lock(d), ON),
         ("Arrangement is on record", remember_arrangement, ON),
         ("One crash: Android asks, the launcher stays on", lambda: step_single_crash(d), ON),

@@ -15,6 +15,7 @@ import io.github.lukas0923xcv.phonelauncher.ai.Assistant
 import io.github.lukas0923xcv.phonelauncher.ai.AssistantPanel
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeClient
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeData
+import io.github.lukas0923xcv.phonelauncher.ai.ClaudeEndpoint
 import io.github.lukas0923xcv.phonelauncher.ai.PlannedAction
 import io.github.lukas0923xcv.phonelauncher.ai.WallpaperFinder
 import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
@@ -135,7 +136,7 @@ class AssistantController(
                 val finder = WallpaperFinder(activity)
                 val albums = if (finder.hasAccess()) finder.albums() else emptyList()
                 val snapshot = assistant.snapshot(copy, albums)
-                val current = ClaudeClient(key)
+                val current = ClaudeClient(key, ClaudeEndpoint.of(activity))
                 client = current
                 if (request != generation) throw IllegalStateException("dropped")
                 Result.success(assistant.ask(current, text, snapshot))
@@ -314,7 +315,7 @@ class AssistantController(
         worker.execute {
             val answer = try {
                 ClaudeClient.textOf(
-                    ClaudeClient(key).send(
+                    ClaudeClient(key, ClaudeEndpoint.of(activity)).send(
                         ClaudeClient.Model.FAST, "You sort apps into home screen folders.",
                         JSONArray().put(ClaudeClient.userText(prompt.toString())),
                     ),

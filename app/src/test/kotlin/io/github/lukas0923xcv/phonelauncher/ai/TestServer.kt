@@ -19,21 +19,36 @@ class TestServer(private val handle: (Request) -> Pair<Int, String>) {
 
     val port: Int get() = socket.localPort
 
-    init {
-        Thread {
-            while (true) {
-                val client = try {
-                    socket.accept()
-                } catch (e: Exception) {
-                    break
-                }
-                Thread { serve(client) }.apply { isDaemon = true }.start()
+    @Volatile
+    private var stopped = false
+
+    private val accepting = Thread {
+        while (true) {
+            val client = try {
+                socket.accept()
+            } catch (e: Exception) {
+                break
             }
-        }.apply { isDaemon = true }.start()
+            if (stopped) {
+                runCatching { client.close() }
+                break
+            }
+            Thread { serve(client) }.apply { isDaemon = true }.start()
+        }
+    }.apply { isDaemon = true }
+
+    init {
+        accepting.start()
     }
 
+    /**
+     * Returns once nothing listens on the port any more. Closing the socket alone is not enough:
+     * the thread that waits for connections can still take one in the moment before it notices.
+     */
     fun stop() {
+        stopped = true
         runCatching { socket.close() }
+        accepting.join(5_000)
     }
 
     private fun serve(client: Socket) {

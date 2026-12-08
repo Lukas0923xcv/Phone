@@ -103,10 +103,14 @@ class LayoutStore(private val dir: File) {
         return copy
     }
 
-    /** Deletes all but the newest files of one kind. Their names end in the time they were written. */
+    /**
+     * Deletes all but the newest files of one kind. Their names end in the time they were written,
+     * which is compared as a number: as text, 9 would count as newer than 10.
+     */
     private fun prune(prefix: String, keep: Int) {
+        fun time(file: File) = file.name.removePrefix(prefix).removeSuffix(".json").toLongOrNull() ?: Long.MIN_VALUE
         dir.listFiles { f -> f.name.startsWith(prefix) }
-            ?.sortedByDescending { it.name }
+            ?.sortedWith(compareByDescending<File> { time(it) }.thenByDescending { it.name })
             ?.drop(keep)
             ?.forEach { it.delete() }
     }
