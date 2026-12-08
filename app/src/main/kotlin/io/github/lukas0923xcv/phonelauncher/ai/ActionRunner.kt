@@ -29,6 +29,8 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
 
     /** Runs the actions. Returns false when nothing could be done. */
     fun run(actions: List<PlannedAction>): Boolean {
+        // What "undo the last change" means, taken before this run adds its own record.
+        val lastChange = app.claude.history().firstOrNull()
         val recordable = actions.filter { it.changesState() }
         if (recordable.isNotEmpty()) {
             val description = recordable.joinToString("; ") { it.describe(activity) }
@@ -86,9 +88,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
                         app.claude.setFocusTimes(app.claude.focusTimes().filter { it.id != action.focus.id })
                     is PlannedAction.SetAutoSort -> app.prefs.autoSort = action.on
                     PlannedAction.UndoLast -> {
-                        // The record made above for this very run is not what the user wants undone.
-                        val history = app.claude.history().filter { !it.description.contains(action.describe(activity)) }
-                        history.firstOrNull()?.let { undo(it) }
+                        lastChange?.let { undo(it) }
                         layoutChanged = true
                     }
                 }
@@ -151,6 +151,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
         action.iconSize?.let { prefs.iconSizeDp = it }
         action.showLabels?.let { prefs.showLabels = it }
         action.iconPack?.let { prefs.iconPack = it.ifEmpty { null } }
+        action.iconColor?.let { prefs.iconColor = it.ifEmpty { null } }
         action.swipeDown?.let { prefs.swipeDownNotifications = it }
         action.keyboard?.let { prefs.keyboardOnDrawerOpen = it }
     }
@@ -174,6 +175,8 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
             }
             activity.runOnUiThread {
                 Toast.makeText(context, if (ok) R.string.wallpaper_set else R.string.wallpaper_failed, Toast.LENGTH_SHORT).show()
+                // Label colours and icons that follow the wallpaper's colour are worked out again.
+                if (ok && !activity.isDestroyed) onLayoutChanged()
             }
         }.start()
     }
@@ -188,6 +191,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
             .put("iconSize", prefs.iconSizeDp)
             .put("labels", prefs.showLabels)
             .put("iconPack", prefs.iconPack ?: "")
+            .put("iconColor", prefs.iconColor ?: "")
             .put("hidden", JSONArray(prefs.hiddenApps.toList()))
             .put("swipeDown", prefs.swipeDownNotifications)
             .put("keyboard", prefs.keyboardOnDrawerOpen)
@@ -201,6 +205,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
         if (json.has("iconSize")) prefs.iconSizeDp = json.optInt("iconSize")
         if (json.has("labels")) prefs.showLabels = json.optBoolean("labels")
         if (json.has("iconPack")) prefs.iconPack = json.optString("iconPack").ifEmpty { null }
+        if (json.has("iconColor")) prefs.iconColor = json.optString("iconColor").ifEmpty { null }
         json.optJSONArray("hidden")?.let { a -> prefs.hiddenApps = (0 until a.length()).map { a.optString(it) }.toSet() }
         if (json.has("swipeDown")) prefs.swipeDownNotifications = json.optBoolean("swipeDown")
         if (json.has("keyboard")) prefs.keyboardOnDrawerOpen = json.optBoolean("keyboard")

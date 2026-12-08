@@ -24,11 +24,17 @@ import io.github.lukas0923xcv.phonelauncher.model.LayoutJson
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Connects the Claude panel on the home screen with the conversation, the network and the
- * [ActionRunner]. Requests run on one background thread; a request that is still running when
- * the panel closes is dropped when it answers.
+ * [ActionRunner]. Requests run on one background thread, and so does every change to the
+ * conversation. A request that is still running when the panel closes is dropped when it answers
+ * and leaves no trace in the conversation.
+ *
+ * The conversation outlives a closed panel for [KEEP_CONVERSATION_MS], so a tap next to the panel
+ * or a look at another app does not throw it away. "New chat" starts over at any time.
  */
 class AssistantController(
     private val activity: Activity,
@@ -44,9 +50,11 @@ class AssistantController(
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    /** Counts requests. An answer for an older number than the current one is thrown away. */
-    private var generation = 0
+    /** Counts requests. An answer for an older number than the current one is thrown away. Read by the worker. */
+    private val generation = AtomicInteger()
     private var pending: List<PlannedAction> = emptyList()
+    private var busy = false
+    private var closedAt = 0L
 
     val isOpen: Boolean get() = panel.isOpen
 
@@ -58,47 +66,89 @@ class AssistantController(
 
     fun open(showKeyboard: Boolean) {
         if (!isAvailable) return
+        if (closedAt != 0L && System.currentTimeMillis() - closedAt > KEEP_CONVERSATION_MS) newConversation()
         panel.open(showKeyboard)
     }
 
     fun close() {
-        generation++
-        pending = emptyList()
-        panel.setBusy(null)
+        if (busy) {
+            generation.incrementAndGet()
+            busy = false
+            panel.setBusy(null)
+            panel.addClaudeLine(activity.getString(R.string.assistant_stopped))
+        }
+        closedAt = System.currentTimeMillis()
         panel.close()
-        // A fresh start next time keeps every request cheap: the history is not sent again.
-        assistant.reset()
-        panel.clearConversation()
     }
 
     fun destroy() {
-        generation++
+        generation.incrementAndGet()
         worker.shutdownNow()
+    }
+
+    private fun newConversation() {
+        generation.incrementAndGet()
+        busy = false
+        pending = emptyList()
+        panel.setBusy(null)
+        panel.clearConversation()
+        closedAt = 0L
+        onWorker { assistant.reset() }
+    }
+
+    private fun onWorker(task: () -> Unit) {
+        try {
+            worker.execute(task)
+        } catch (e: RejectedExecutionException) {
+            // The home screen is being destroyed.
+        }
     }
 
     // Panel callbacks
 
     override fun onAssistantSend(text: String) {
+        if (busy) {
+            // Speech that arrives while Claude still works waits in the input field.
+            panel.setInput(text)
+            return
+        }
         val key = app.apiKey.read()
         if (key == null) {
             panel.addClaudeLine(activity.getString(R.string.assistant_no_key))
             return
         }
+        if (pending.isNotEmpty()) {
+            // A new request instead of Apply or Cancel drops the proposal; Claude learns that it was not applied.
+            onWorker { assistant.note("The user did not apply the proposal and asked something new instead.") }
+        }
         panel.addUserLine(text)
         panel.showPreview(emptyList())
+        panel.showUndo(false)
         pending = emptyList()
+        busy = true
         panel.setBusy(activity.getString(R.string.assistant_thinking))
-        val finder = WallpaperFinder(activity)
-        val albums = if (finder.hasAccess()) finder.albums() else emptyList()
-        val snapshot = assistant.snapshot(app.layouts.layout, albums)
-        val request = ++generation
-        worker.execute {
+        val snapshot = try {
+            val finder = WallpaperFinder(activity)
+            val albums = if (finder.hasAccess()) finder.albums() else emptyList()
+            assistant.snapshot(app.layouts.layout, albums)
+        } catch (e: Exception) {
+            busy = false
+            show(Result.failure(e))
+            return
+        }
+        val request = generation.incrementAndGet()
+        val cancelled = { generation.get() != request }
+        onWorker {
             val outcome: Result<Assistant.Turn> = try {
-                Result.success(assistant.ask(ClaudeClient(key), text, snapshot))
+                Result.success(assistant.ask(ClaudeClient(key), text, snapshot, cancelled))
             } catch (e: Exception) {
                 Result.failure(e)
             }
-            main.post { if (request == generation && !activity.isDestroyed) show(outcome) }
+            main.post {
+                if (cancelled() || activity.isDestroyed) return@post
+                busy = false
+                show(outcome)
+            }
         }
     }
 
@@ -139,8 +189,10 @@ class AssistantController(
         pending = emptyList()
         panel.showPreview(emptyList())
         if (actions.isEmpty()) return
+        // The permission question lies over the home screen, which must not fade out under it.
+        if (actions.any { it === PlannedAction.RequestPhotoAccess }) beforeOwnOverlay()
         runner.run(actions)
-        assistant.note("The user applied the proposal.")
+        onWorker { assistant.note("The user applied the proposal.") }
         panel.addClaudeLine(activity.getString(R.string.assistant_applied))
         panel.showUndo(app.claude.history().isNotEmpty() && actions.any { it !is PlannedAction.UndoLast })
     }
@@ -148,16 +200,18 @@ class AssistantController(
     override fun onAssistantCancel() {
         pending = emptyList()
         panel.showPreview(emptyList())
-        assistant.note("The user cancelled the proposal. Nothing was changed.")
+        onWorker { assistant.note("The user cancelled the proposal. Nothing was changed.") }
     }
 
     override fun onAssistantUndo() {
         val last = app.claude.history().firstOrNull() ?: return
         runner.undo(last)
         panel.showUndo(false)
-        assistant.note("The user undid the last change.")
+        onWorker { assistant.note("The user undid the last change.") }
         panel.addClaudeLine(activity.getString(R.string.assistant_undone))
     }
+
+    override fun onAssistantNewChat() = newConversation()
 
     override fun onAssistantMic() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -181,7 +235,7 @@ class AssistantController(
             val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!text.isNullOrBlank()) {
                 if (!panel.isOpen) open(showKeyboard = false)
-                onAssistantSend(text)
+                if (panel.isOpen) onAssistantSend(text)
             }
         }
         return true
@@ -221,7 +275,7 @@ class AssistantController(
         fresh.forEachIndexed { index, entry -> prompt.append("n$index \"${entry.label}\" (${entry.component.packageName})\n") }
         prompt.append("\nFor each new app, answer one line: the n-ref, a space, and the folder ref it fits best, ")
             .append("or NONE if no folder fits. Nothing else.")
-        worker.execute {
+        onWorker {
             val answer = try {
                 ClaudeClient.textOf(
                     ClaudeClient(key).send(
@@ -280,5 +334,8 @@ class AssistantController(
     companion object {
         private const val TAG = "PhoneLauncher"
         const val REQUEST_VOICE = 301
+
+        /** How long a closed panel keeps the conversation. */
+        const val KEEP_CONVERSATION_MS = 10 * 60 * 1000L
     }
 }
