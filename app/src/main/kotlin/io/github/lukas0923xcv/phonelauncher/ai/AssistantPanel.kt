@@ -205,10 +205,21 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
     private fun send() {
         val text = input.text.toString().trim()
         if (text.isEmpty()) return
-        // Emptying the text in place keeps the keyboard attached. Setting a new text restarts its input.
+        // Emptying the text in place keeps the keyboard attached to the field.
         input.text.clear()
+        textChangedFromOutside()
         host?.onAssistantSend(text)
         keepInputReady()
+    }
+
+    /**
+     * Tells the keyboard that the text was changed by the app and not by typing. A keyboard keeps
+     * its own copy of the word being written; without this it can go on editing a word that is
+     * no longer there, and its delete key then seems to do nothing.
+     */
+    private fun textChangedFromOutside() {
+        if (!input.isFocused) return
+        context.getSystemService(InputMethodManager::class.java)?.restartInput(input)
     }
 
     /**
@@ -343,6 +354,7 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
     fun setInput(text: String) {
         input.text.replace(0, input.text.length, text)
         input.setSelection(input.text.length)
+        textChangedFromOutside()
         keepInputReady()
     }
 
