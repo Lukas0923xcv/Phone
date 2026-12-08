@@ -41,6 +41,11 @@ jobs:
       - name: Self-test of the stand-in for Claude
         run: python3 ci/fake_claude.py
 
+      # The same for the emulator test: its reading of the screen and its patience are tried on a
+      # made-up phone first, so a mistake in the script does not cost half an hour of emulator time.
+      - name: Self-test of the emulator test
+        run: python3 ci/smoke_selftest.py
+
       - name: Unit tests and lint
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug
 

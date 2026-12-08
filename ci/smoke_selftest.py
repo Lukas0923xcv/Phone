@@ -1,0 +1,689 @@
+"""
+Checks the emulator test itself, without an emulator: its reading of the screen against made-up
+dumps, and its patience against a made-up phone that loses taps and swipes the way a busy
+emulator does. A mistake in the test script otherwise only shows after half an hour of emulator time.
+
+Run: python3 ci/smoke_selftest.py
+"""
+import importlib.util
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+spec = importlib.util.spec_from_file_location(
+    "smoke_test", sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "smoke_test.py"))
+smoke = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(smoke)
+
+P = smoke.APP_ID
+
+def n(cls, bounds, pkg=P, text="", desc="", rid="", children="", clickable="false"):
+    return (f'<node index="0" text="{text}" resource-id="{rid}" class="{cls}" package="{pkg}" '
+            f'content-desc="{desc}" checked="false" clickable="{clickable}" enabled="true" bounds="{bounds}">{children}</node>')
+
+icon = lambda name, b: n("android.view.View", b, desc=name)
+page = n("android.view.ViewGroup", "[0,140][1080,2030]", children=
+         icon("Maps", "[275,455][534,770]") + icon("Photos", "[534,455][793,770]") +
+         n("android.appwidget.AppWidgetHostView", "[21,1400][1059,2030]", children=n("android.widget.TextView", "[30,1410][500,1500]", text="Search")))
+workspace = n("android.view.ViewGroup", "[0,140][1080,2030]", children=page)
+dock = n("android.view.ViewGroup", "[21,2100][1059,2310]", children=
+         icon("Phone", "[21,2100][280,2310]") + icon("Chrome", "[540,2100][799,2310]"))
+drawer = n("android.widget.LinearLayout", "[0,0][1080,2400]", children=
+           n("android.widget.EditText", "[42,160][1038,286]", text="Search apps") +
+           n("android.widget.GridView", "[0,300][1080,2337]", children=
+             icon("Calendar", "[21,310][280,562]") + icon("Camera", "[280,310][539,562]") + icon("Clock", "[539,310][798,562]")))
+indicator = n("android.view.View", "[0,2040][1080,2087]")
+layer_children = workspace + n("android.widget.TextView", "[100,1100][980,1300]", text="Swipe up for all apps.") + indicator + dock
+
+def tree(extra=""):
+    layer = n("android.widget.FrameLayout", "[0,0][1080,2400]", children=layer_children + extra)
+    content = n("android.widget.FrameLayout", "[0,0][1080,2400]", rid="android:id/content", children=layer)
+    decor = n("android.widget.FrameLayout", "[0,0][1080,2400]", children=n("android.widget.LinearLayout", "[0,0][1080,2400]", children=content))
+    root = ET.fromstring(f'<hierarchy rotation="0">{decor}</hierarchy>')
+    nodes = []
+    for element in root.findall("node"):
+        nodes.extend(smoke.Node(element, None).walk())
+    return nodes
+
+home = smoke.Home(tree())
+assert home.valid and home.drawer is None and home.folder is None
+assert [i.desc for i in home.page_icons()] == ["Maps", "Photos"], home.page_icons()
+assert [i.desc for i in home.dock_icons()] == ["Phone", "Chrome"]
+assert len(home.widgets()) == 1
+assert home.names() == {"Maps", "Photos", "Phone", "Chrome"}
+assert home.has_text("Swipe up for all apps.")
+c = smoke.cell_center(home.page, 1, 1)
+assert home.page_icon("Maps").contains(c), c
+spot = smoke.empty_spot(home)
+assert not any(ch.contains(spot) for ch in home.page.children), spot
+print("empty spot", spot, "cell(1,1)", c)
+a = smoke.arrangement(home)
+assert a["dock"] == ["Phone", "Chrome"] and len(a["widgets"]) == 1 and a["page"][0][0] == "Maps"
+
+home = smoke.Home(tree(drawer))
+assert home.valid and home.drawer is not None
+assert [i.desc for i in home.drawer_icons()] == ["Calendar", "Camera", "Clock"]
+assert [i.desc for i in home.page_icons()] == ["Maps", "Photos"]
+
+# Keeping clear of the system bars. The made-up dock ends 90 pixels above the bottom edge: clear
+# of a gesture handle (42 pixels), inside a bar with three buttons (126 pixels).
+assert smoke.bar_problems(home, 2400, 420, three_buttons=False) == []
+found = smoke.bar_problems(home, 2400, 420, three_buttons=True)
+assert len(found) == 2 and found[0].startswith("the dock end at y=2310") and found[1].startswith("the app list end at y=2337"), found
+high = n("android.view.ViewGroup", "[0,10][1080,2030]", children=n("android.view.ViewGroup", "[0,10][1080,2030]"))
+under = n("android.widget.LinearLayout", "[0,0][1080,2400]", children=
+          n("android.widget.EditText", "[42,20][1038,146]", text="Search apps") +
+          n("android.widget.GridView", "[0,160][1080,2400]", children=icon("Calendar", "[21,170][280,422]")))
+layer = n("android.widget.FrameLayout", "[0,0][1080,2400]", children=high + dock + under)
+bad = []
+for element in ET.fromstring('<hierarchy rotation="0">' + n("android.widget.FrameLayout", "[0,0][1080,2400]", rid="android:id/content", children=layer) + '</hierarchy>').findall("node"):
+    bad.extend(smoke.Node(element, None).walk())
+found = smoke.bar_problems(smoke.Home(bad), 2400, 420, three_buttons=False)
+assert [f.split(" at ")[0] for f in found] == ["the pages start", "the search field of the app list start", "the app list end"], found
+
+# The two colour checks, on made-up screens of 1080 by 2400 points.
+def picture(base, marks=()):
+    data = bytearray(bytes(base) * (1080 * 2400))
+    for (x, y), colour in marks:
+        data[(y * 1080 + x) * 4:(y * 1080 + x) * 4 + 4] = bytes(colour)
+    return 1080, 2400, bytes(data)
+
+light = (246, 247, 251, 255)
+plain = picture(light)
+assert smoke.pixel(plain, 500, 500) == light[:3]
+assert smoke.shows_through(plain, home) == []
+# One point of the Chrome icon in the dock differs by a shade: the list is not opaque.
+assert smoke.shows_through(picture(light, [((669, 2205), (240, 244, 250, 255))]), home) == ["Chrome"]
+# The same point under an app of the list proves nothing.
+covering = smoke.Home(tree(n("android.widget.LinearLayout", "[0,0][1080,2400]", children=
+    n("android.widget.EditText", "[42,160][1038,286]", text="Search apps") +
+    n("android.widget.GridView", "[0,300][1080,2337]", children=icon("Chrome", "[540,2100][799,2310]")))))
+assert smoke.shows_through(picture(light, [((669, 2205), (240, 244, 250, 255))]), covering) == []
+assert smoke.contrast(plain, 140) == 0
+assert smoke.contrast(picture(light, [((900, 60), (255, 255, 255, 255))]), 140) < 100
+assert smoke.contrast(picture(light, [((900, 60), (27, 27, 31, 255))]), 140) > 200
+assert smoke.contrast(picture((27, 28, 32, 255), [((900, 60), (255, 255, 255, 255))]), 140) > 200
+
+class RawDevice(smoke.Device):
+    def __init__(self, answer):
+        super().__init__("/tmp")
+        self.answer = answer
+    def adb(self, *args, timeout=90):
+        return self.answer
+
+body = bytes(light) * (4 * 2)
+assert RawDevice(smoke.struct.pack("<III", 4, 2, 1) + body).pixels() == (4, 2, body)
+assert RawDevice(smoke.struct.pack("<IIII", 4, 2, 1, 0) + body).pixels() == (4, 2, body)
+assert RawDevice(smoke.struct.pack("<III", 4, 2, 22) + body).pixels() is None
+assert RawDevice(b"").pixels() is None
+assert RawDevice(smoke.struct.pack("<III", 4, 2, 1) + body[:-4]).pixels() is None
+
+folder = n("android.widget.FrameLayout", "[0,0][1080,2400]", children=
+           n("android.widget.LinearLayout", "[250,1000][830,1400]", children=
+             n("android.widget.TextView", "[280,1010][800,1090]", text="Folder") +
+             n("android.widget.ScrollView", "[280,1100][800,1380]", children=
+               n("android.view.ViewGroup", "[280,1100][800,1380]", children=
+                 icon("Maps", "[280,1100][540,1380]") + icon("Photos", "[540,1100][800,1380]")))))
+home = smoke.Home(tree(folder))
+assert home.valid and home.folder is not None and [i.desc for i in home.folder_icons()] == ["Maps", "Photos"]
+
+# The switch screen is not a home screen.
+switch = n("android.widget.FrameLayout", "[0,0][1080,2400]", rid="android:id/content", children=
+           n("android.widget.ScrollView", "[0,0][1080,2400]", children=n("android.widget.LinearLayout", "[0,0][1080,2400]",
+             children=n("android.widget.Switch", "[63,400][1017,570]", text="Use Phone Launcher as home screen"))))
+nodes = []
+for element in ET.fromstring(f'<hierarchy rotation="0">{switch}</hierarchy>').findall("node"):
+    nodes.extend(smoke.Node(element, None).walk())
+assert not smoke.Home(nodes).valid
+
+# The widget picker.
+row = lambda label, size, b: n("android.widget.LinearLayout", b, clickable="true", children=
+      n("android.widget.ImageView", "[0,0][10,10]") + n("android.widget.LinearLayout", "[0,0][10,10]", children=
+        n("android.widget.TextView", "[0,0][10,10]", text=label) + n("android.widget.TextView", "[0,0][10,10]", text=size)))
+picker = n("android.widget.FrameLayout", "[0,0][1080,2400]", rid="android:id/content", children=
+           n("android.widget.ScrollView", "[0,0][1080,2400]", children=n("android.widget.LinearLayout", "[0,0][1080,2400]", children=
+             n("android.widget.TextView", "[0,0][10,10]", text="Widgets") +
+             n("android.widget.TextView", "[0,0][10,10]", text="Calendar") + row("Schedule", "3 × 2 cells", "[42,400][1038,650]") +
+             n("android.widget.TextView", "[0,0][10,10]", text="Chrome") + row("Chrome search", "4 × 1 cells", "[42,800][1038,1050]") +
+             row("Dino", "2 × 2 cells", "[42,1050][1038,1300]"))))
+nodes = []
+for element in ET.fromstring(f'<hierarchy rotation="0">{picker}</hierarchy>').findall("node"):
+    nodes.extend(smoke.Node(element, None).walk())
+rows = smoke.widget_rows(nodes)
+assert [(g, w, s) for g, w, s, _ in rows] == [("Calendar", "Schedule", "3 × 2 cells"), ("Chrome", "Chrome search", "4 × 1 cells"), ("Chrome", "Dino", "2 × 2 cells")], rows
+best = sorted(rows, key=smoke.widget_rank)[0]
+assert best[1] == "Chrome search"
+
+# Where a drop has to go while the pages are drawn smaller.
+class FakeDevice(smoke.Device):
+    def __init__(self, screens):
+        super().__init__("/nonexistent")
+        self.screens = list(screens)
+        self.taps = []
+    def dump(self):
+        return self.screens.pop(0) if self.screens else []
+    def tap(self, target):
+        self.taps.append(target.text if isinstance(target, smoke.Node) else target)
+    def log(self, text):
+        pass
+
+home = smoke.Home(tree())
+device = FakeDevice([])
+device.density = 420
+left, top, right, bottom = home.workspace.box
+strip = int(60 * 420 / 160 + 0.5)
+assert device.drop_point(home, ((left + right) // 2, bottom)) == ((left + right) // 2, bottom)
+x, y = device.drop_point(home, (left, top))
+assert y == top + strip and left < x < left + 60, (x, y)
+# The centre of every cell stays inside its own cell after the mapping back that the launcher does.
+scale = (bottom - top - strip) / (bottom - top)
+for col in range(smoke.COLUMNS):
+    for row in range(smoke.ROWS):
+        px, py = device.drop_point(home, smoke.cell_center(home.page, col, row))
+        back = ((left + right) / 2 + (px - (left + right) / 2) / scale, bottom + (py - bottom) / scale)
+        assert int((back[0] - left) * smoke.COLUMNS / (right - left)) == col, (col, row, back)
+        assert int((back[1] - top) * smoke.ROWS / (bottom - top)) == row, (col, row, back)
+        assert py > top + strip - 1, (col, row, py)
+
+# Android's question about the home app, as a plain list and with a suggestion in its title.
+def screen(*parts):
+    nodes = []
+    root = ET.fromstring(f'<hierarchy rotation="0">{"".join(parts)}</hierarchy>')
+    for element in root.findall("node"):
+        nodes.extend(smoke.Node(element, None).walk())
+    return nodes
+
+def button(text, enabled):
+    return (f'<node index="0" text="{text}" resource-id="" class="android.widget.Button" package="android" '
+            f'content-desc="" checked="false" clickable="true" enabled="{enabled}" bounds="[0,0][10,10]"></node>')
+
+title = n("android.widget.TextView", "[0,0][10,10]", pkg="android", text="Select a Home app")
+ours = n("android.widget.TextView", "[0,0][10,10]", pkg="android", text="Phone Launcher")
+other = n("android.widget.TextView", "[0,0][10,10]", pkg="android", text="Pixel Launcher")
+device = FakeDevice([screen(title, ours, other, button("JUST ONCE", "false"), button("ALWAYS", "false")),
+                     screen(title, ours, other, button("JUST ONCE", "true"), button("ALWAYS", "true"))])
+assert device.answer_home_question("always") and device.taps == ["Phone Launcher", "ALWAYS"], device.taps
+suggestion = n("android.widget.TextView", "[0,0][10,10]", pkg="android", text="Use Phone Launcher as Home")
+device = FakeDevice([screen(suggestion, other, button("Just once", "true"), button("Always", "true"))])
+assert device.answer_home_question("just once") and device.taps == ["Just once"], device.taps
+device = FakeDevice([screen(n("android.widget.TextView", "[0,0][10,10]", pkg="com.android.settings", text="Phone Launcher"))])
+assert not device.answer_home_question("always") and device.taps == []
+print("self-test OK")
+
+
+# Switching on, on a made-up phone that loses taps and questions the way a busy emulator does.
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+    def time(self):
+        return self.now
+    def sleep(self, seconds):
+        self.now += seconds
+    def strftime(self, fmt):
+        return "00:00:00"
+
+clock = Clock()
+smoke.time = clock
+
+PC = "com.google.android.permissioncontroller"
+SETTINGS = "com.android.settings"
+STOCK = "stock.pkg/.Home"
+OURS = P + "/" + smoke.NAMESPACE + ".HomeAlias"
+
+def node(cls, text="", pkg=P, rid="", checked=False, enabled=True):
+    return (f'<node index="0" text="{text}" resource-id="{rid}" class="{cls}" package="{pkg}" content-desc="" '
+            f'checked="{str(checked).lower()}" clickable="true" enabled="{str(enabled).lower()}" bounds="[0,0][10,10]"></node>')
+
+class SimPhone(smoke.Device):
+    def __init__(self, api, lose_taps=0, question_fails=0, remembered=False, lose_keep=0):
+        super().__init__("/nonexistent")
+        self.api = api
+        self.stock_home = STOCK
+        self.stock_package = "stock.pkg"
+        self.screen = "stock"
+        self.checked = False
+        self.picked = False
+        self.alias = False
+        self.default = STOCK
+        self.lose_taps = lose_taps
+        self.question_fails = question_fails
+        self.remembered = remembered
+        self.lose_keep = lose_keep
+        self.lose_off_taps = 0
+        self.panel = False
+        self.events = []
+
+    def log(self, text):
+        self.events.append("log: " + text)
+
+    def shot(self, name):
+        pass
+
+    def turn_on(self):
+        self.checked = True
+        self.alias = True
+        if self.api < 29 and self.remembered:
+            self.default = OURS
+            self.screen = "keep"
+        elif self.api >= 29:
+            self.picked = False
+            self.screen = "question"
+        else:
+            self.screen = "settings1"
+
+    def abandon(self):
+        self.checked = False
+        self.alias = False
+        self.screen = "switch"
+
+    def sh(self, command, timeout=90):
+        clock.sleep(0.2)
+        if "am start" in command:
+            if self.screen in ("stock", "home", "keep"):
+                self.screen = "switch"
+                self.checked = self.alias
+        elif "KEYCODE_BACK" in command:
+            self.events.append("back")
+            if self.screen == "question":
+                self.abandon()
+            elif self.screen == "settings2":
+                self.screen = "settings1"
+            elif self.screen == "settings1":
+                if self.default == OURS:
+                    self.remembered = True
+                    self.screen = "keep"
+                else:
+                    self.abandon()
+            elif self.screen == "switch":
+                self.screen = "home" if self.default == OURS else "stock"
+        elif "KEYCODE_HOME" in command:
+            if self.screen != "keep":
+                self.screen = "home" if self.default == OURS else "stock"
+        elif "set-home-activity" in command:
+            self.remembered = False
+        elif "expand-settings" in command:
+            self.panel = True
+        elif "statusbar collapse" in command:
+            self.panel = False
+        elif "click-tile" in command:
+            self.events.append("tile")
+            if not self.panel:
+                # Android 8 holds the tap back while the panel is closed.
+                return ""
+            self.panel = False
+            if self.default == OURS:
+                self.default = STOCK
+                self.alias = False
+                self.screen = "stock"
+            else:
+                self.turn_on()
+        elif command == "uptime":
+            return " 10:00:00 up 5 min,  0 users,  load average: 0.50, 0.40, 0.30"
+        return ""
+
+    def default_home(self):
+        clock.sleep(0.1)
+        return self.default
+
+    def home_candidates(self):
+        return [STOCK, OURS] if self.alias else [STOCK]
+
+    def resumed(self):
+        return {"stock": STOCK, "switch": smoke.SWITCH_SCREEN, "question": PC + "/.RequestRoleActivity",
+                "settings1": SETTINGS + "/.DefaultApps", "settings2": SETTINGS + "/.HomeApps",
+                "keep": OURS, "home": OURS}[self.screen]
+
+    def dump(self):
+        clock.sleep(1.0)
+        if self.screen == "home":
+            return tree()
+        parts = {
+            "stock": [node("android.widget.TextView", "Stock home", pkg="stock.pkg")],
+            "switch": [node("android.widget.Switch", "Use Phone Launcher as home screen", checked=self.checked)],
+            "question": [node("android.widget.TextView", "Pixel Launcher", pkg=PC),
+                         node("android.widget.TextView", "Phone Launcher", pkg=PC),
+                         node("android.widget.Button", "Cancel", pkg=PC),
+                         node("android.widget.Button", "Set as default", pkg=PC, enabled=self.picked)],
+            "settings1": [node("android.widget.TextView", "Home app", pkg=SETTINGS)],
+            "settings2": [node("android.widget.TextView", "Pixel Launcher", pkg=SETTINGS),
+                          node("android.widget.TextView", "Phone Launcher", pkg=SETTINGS)],
+            "keep": [node("android.widget.TextView", "Keep Phone Launcher?"),
+                     node("android.widget.Button", "SWITCH BACK"), node("android.widget.Button", "KEEP")],
+        }[self.screen]
+        return screen(*parts)
+
+    def tap(self, target):
+        clock.sleep(0.2)
+        name = target.text
+        self.events.append("tap " + name)
+        if self.screen == "switch" and target.cls == "android.widget.Switch":
+            if self.checked:
+                if self.lose_off_taps > 0:
+                    self.lose_off_taps -= 1
+                else:
+                    self.checked = False
+                    self.alias = False
+                    self.default = STOCK
+            elif self.lose_taps > 0:
+                self.lose_taps -= 1
+            else:
+                self.turn_on()
+        elif self.screen == "question" and name == "Phone Launcher":
+            self.picked = True
+        elif self.screen == "question" and name == "Set as default":
+            assert self.picked, "confirmed the question before Phone Launcher was picked"
+            if self.question_fails > 0:
+                self.question_fails -= 1
+                self.abandon()
+            else:
+                self.default = OURS
+                self.screen = "keep"
+        elif self.screen == "settings1" and name == "Home app":
+            self.screen = "settings2"
+        elif self.screen == "settings2" and name == "Phone Launcher":
+            self.default = OURS
+        elif self.screen == "keep" and name == "KEEP":
+            if self.lose_keep > 0:
+                self.lose_keep -= 1
+            else:
+                self.screen = "home"
+
+def taps(phone):
+    return [e for e in phone.events if not e.startswith("log")]
+
+def logs(phone):
+    return [e for e in phone.events if e.startswith("log")]
+
+# Android 14, nothing goes wrong.
+phone = SimPhone(34)
+phone.switch_on()
+assert taps(phone) == ["tap Use Phone Launcher as home screen", "tap Phone Launcher", "tap Set as default"], taps(phone)
+assert phone.screen == "keep" and not logs(phone), phone.events
+phone.keep()
+assert phone.screen == "home" and taps(phone)[-1] == "tap KEEP"
+
+# The first tap on the switch is lost.
+phone = SimPhone(34, lose_taps=1)
+phone.switch_on()
+assert phone.screen == "keep" and len(logs(phone)) == 1 and "attempt 1 of 3" in logs(phone)[0] and "switch off" in logs(phone)[0], phone.events
+
+# Android's question gives up once.
+phone = SimPhone(34, question_fails=1)
+phone.switch_on()
+assert phone.screen == "keep" and len(logs(phone)) == 1 and "went away" in logs(phone)[0], phone.events
+
+# It gives up every time.
+phone = SimPhone(34, question_fails=5)
+try:
+    phone.switch_on()
+    raise AssertionError("three failed attempts passed as a success")
+except smoke.Failed as error:
+    assert "three times" in str(error), error
+assert len(logs(phone)) == 3 and phone.default == STOCK
+
+# Android 8, first time: through the settings and back.
+phone = SimPhone(26)
+phone.switch_on()
+assert taps(phone) == ["tap Use Phone Launcher as home screen", "tap Home app", "tap Phone Launcher", "back", "back"], taps(phone)
+assert phone.screen == "keep"
+phone.keep()
+
+# Android 8, later: the home app at once, and no back button on the new home screen.
+phone.switch_off()
+assert phone.default == STOCK and phone.remembered
+phone.events = []
+phone.switch_on()
+assert taps(phone) == ["tap Use Phone Launcher as home screen"], taps(phone)
+assert phone.screen == "keep"
+
+# A lost tap on Keep.
+phone = SimPhone(34, lose_keep=1)
+phone.switch_on_and_keep()
+assert phone.screen == "home" and taps(phone)[-2:] == ["tap KEEP", "tap KEEP"], taps(phone)
+
+# The tile step: on through the tile (on Android 8 through the settings), then off through the tile.
+for api in (26, 34):
+    phone = SimPhone(api, remembered=True)
+    smoke.step_tile(phone)
+    assert phone.default == STOCK and not phone.alias and taps(phone).count("tile") == 2, phone.events
+    if api == 26:
+        assert "tap Home app" in taps(phone), taps(phone)
+
+# Settling: calm from the start, it takes well under a minute.
+phone = SimPhone(34)
+before = clock.time()
+phone.settle()
+assert 15 <= clock.time() - before < 60, clock.time() - before
+
+# The crash dialog of Android 8 has no "Close app".
+class CrashPhone(SimPhone):
+    def __init__(self):
+        super().__init__(26)
+        self.dialog = True
+    def dump(self):
+        clock.sleep(1.0)
+        if self.dialog:
+            return screen(node("android.widget.TextView", "Phone Launcher has stopped", pkg="android"),
+                          node("android.widget.Button", "Open app again", pkg="android", rid="android:id/aerr_restart"))
+        return screen(node("android.widget.TextView", "Stock home", pkg="stock.pkg"))
+    def sh(self, command, timeout=90):
+        if "KEYCODE_BACK" in command:
+            self.dialog = False
+        return super().sh(command, timeout)
+
+phone = CrashPhone()
+assert phone.dismiss_crash_dialog() and "back" in taps(phone) and not any("tap" in e for e in taps(phone)), phone.events
+assert not phone.dismiss_crash_dialog()
+# Switching off: a lost tap is repeated, and a switch that will not go off fails.
+phone = SimPhone(34)
+phone.switch_on_and_keep()
+phone.events = []
+phone.lose_off_taps = 1
+phone.switch_off()
+assert phone.default == STOCK and len(logs(phone)) == 1 and "attempt 1 of 3" in logs(phone)[0], phone.events
+phone = SimPhone(34)
+phone.switch_on_and_keep()
+phone.lose_off_taps = 9
+try:
+    phone.switch_off()
+    raise AssertionError("a switch that stays on passed as switched off")
+except smoke.Failed as error:
+    assert "three taps" in str(error), error
+
+# "Isn't responding": wait twice, then close the app. Never for Phone Launcher itself.
+def anr(title):
+    return screen(node("android.widget.TextView", title, pkg="android"),
+                  node("android.widget.Button", "Close app", pkg="android", rid="android:id/aerr_close"),
+                  node("android.widget.Button", "Wait", pkg="android", rid="android:id/aerr_wait"))
+
+phone = SimPhone(34)
+for _ in range(3):
+    phone.dismiss_not_responding(anr("Pixel Launcher isn&apos;t responding"))
+assert taps(phone) == ["tap Wait", "tap Wait", "tap Close app"], taps(phone)
+phone.dismiss_not_responding(anr("Pixel Launcher isn&apos;t responding"))
+assert taps(phone)[-1] == "tap Wait"
+try:
+    phone.dismiss_not_responding(anr("Phone Launcher isn&apos;t responding"))
+    raise AssertionError("an unresponsive Phone Launcher went unnoticed")
+except smoke.Failed as error:
+    assert "Phone Launcher isn't responding" in str(error), error
+phone.dismiss_not_responding(screen(node("android.widget.TextView", "Stock home", pkg="stock.pkg")))
+print("switch-on self-test OK")
+
+
+# The Claude panel as the test reads it.
+def panel_screen(conversation, typed="", buttons=(), busy=False, preview=()):
+    parts = [n("android.widget.Button", "[700,900][1000,1000]", text="New chat")]
+    # Android writes a line break inside a text as a character reference.
+    parts.append(n("android.widget.ScrollView", "[40,1000][1040,1600]", children=
+                   n("android.widget.TextView", "[40,1000][1040,1600]", text=conversation.replace("\n", "&#10;"))))
+    for line in preview:
+        parts.append(n("android.widget.TextView", "[60,1620][1000,1680]", text="\u2022 " + line))
+    for label in buttons:
+        parts.append(n("android.widget.Button", "[60,1700][400,1800]", text=label))
+    if busy:
+        parts.append(n("android.widget.TextView", "[60,1820][900,1880]", text="Claude is working on it"))
+    parts.append(n("android.widget.EditText", "[40,1900][880,2020]", text=typed or smoke.INPUT_HINT))
+    parts.append(n("android.widget.ImageButton", "[900,1900][1040,2020]", desc="Send"))
+    return tree(n("android.widget.FrameLayout", "[0,0][1080,2400]", children="".join(parts)))
+
+panel = smoke.Panel(panel_screen("tidy up\nHere is a proposal.", buttons=("Apply", "Cancel"), preview=("Move Camera to the dock",)))
+assert panel.is_open and panel.apply is not None and panel.cancel is not None and panel.undo is None
+assert panel.preview == ["Move Camera to the dock"] and not panel.busy and panel.typed == ""
+assert panel.conversation == "tidy up\nHere is a proposal."
+assert panel.after("TIDY UP").strip() == "Here is a proposal."
+assert panel.after("never said") == ""
+panel = smoke.Panel(panel_screen("", typed="half a sent", busy=True))
+assert panel.is_open and panel.busy and panel.typed == "half a sent" and panel.apply is None and panel.conversation == ""
+panel = smoke.Panel(panel_screen("a\nDone.", buttons=("Undo",)))
+assert panel.undo is not None and panel.apply is None and panel.new_chat is not None
+# The home screen without the panel, and a text field of another app, are no open panel.
+assert not smoke.Panel(tree()).is_open
+foreign = n("android.widget.EditText", "[0,0][10,10]", pkg="com.other", text="x") + n("android.widget.ImageButton", "[0,0][10,10]", pkg="com.other", desc="Send")
+assert not smoke.Panel(tree(foreign)).is_open
+# The last time the user said something counts, not the first.
+panel = smoke.Panel(panel_screen("again\nfirst answer\nagain\nsecond answer"))
+assert panel.after("again").strip() == "second answer"
+
+# Swiping a notification away, on a made-up shade.
+SHELL = "com.android.shell"
+
+class Shade(smoke.Device):
+    """A notification shade. lose: swipes that do nothing. slow: seconds Android takes to remove after a swipe."""
+    def __init__(self, lose=0, slow=0, stuck=False, late_shade=0, gone_by_itself=False):
+        super().__init__("/nonexistent")
+        self.lose = lose
+        self.slow = slow
+        self.stuck = stuck
+        self.late_shade = late_shade
+        self.showing = not gone_by_itself
+        self.expanded = False
+        self.leaving_at = None
+        self.swipes = []
+        self.put_back = 0
+        self.events = []
+
+    def log(self, text):
+        self.events.append(text)
+
+    def tick(self):
+        if self.leaving_at is not None and clock.time() >= self.leaving_at:
+            self.showing = False
+            self.leaving_at = None
+
+    def sh(self, command, timeout=90):
+        self.tick()
+        if command == "cmd statusbar expand-notifications":
+            self.expanded = True
+        elif command == "cmd statusbar collapse":
+            # Closing the shade while the row is still sliding out puts the notification back.
+            if self.leaving_at is not None:
+                self.leaving_at = None
+                self.put_back += 1
+            self.expanded = False
+        elif command == "cmd notification list":
+            return "0|com.android.shell|2020|smoke_tag|2000\n" if self.showing else ""
+        elif command.startswith("input swipe "):
+            x1, y1, x2, y2, _ = [int(v) for v in command.split()[2:]]
+            self.swipes.append((x1, x2))
+            assert y1 == y2 == 610, command
+            far_enough = abs(x2 - x1) >= self.width * 0.6
+            if self.expanded and self.showing and not self.stuck and far_enough:
+                if self.lose > 0:
+                    self.lose -= 1
+                else:
+                    self.leaving_at = clock.time() + self.slow
+                    self.tick()
+        return ""
+
+    def dump(self):
+        self.tick()
+        if not self.expanded or not self.showing:
+            return tree()
+        if self.late_shade > 0:
+            self.late_shade -= 1
+            return tree()
+        row = n("android.widget.FrameLayout", "[0,500][1080,720]", pkg="com.android.systemui", children=
+                n("android.widget.TextView", "[180,580][700,640]", pkg=SHELL, text="Weekly digest"))
+        return tree(row)
+
+shade = Shade()
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert not shade.showing and len(shade.swipes) == 1 and not shade.expanded and shade.put_back == 0
+assert shade.swipes[0][0] < 200 and shade.swipes[0][1] > 1000, shade.swipes
+
+# A swipe that does nothing is followed by one from the other side.
+shade = Shade(lose=1)
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert not shade.showing and len(shade.swipes) == 2
+assert shade.swipes[1][0] > 900 and shade.swipes[1][1] < 50, shade.swipes
+
+# Android takes its time to remove the notification. The shade stays open until it is gone.
+shade = Shade(slow=6)
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert not shade.showing and len(shade.swipes) == 1 and shade.put_back == 0, (shade.swipes, shade.put_back)
+
+# The shade is not drawn yet when the test first looks.
+shade = Shade(late_shade=1)
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert not shade.showing and len(shade.swipes) == 1
+
+# A notification that is gone already needs no swipe.
+shade = Shade(gone_by_itself=True)
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert shade.swipes == [] and not shade.expanded
+
+# One that will not go fails after four tries from both sides, with what the shade showed.
+shade = Shade(stuck=True)
+try:
+    shade.swipe_notification_away("smoke_tag", "Weekly digest")
+    raise AssertionError("a notification that stays must fail the step")
+except smoke.Failed as error:
+    assert "could not be swiped away" in str(error) and "Weekly digest" in str(error), str(error)
+assert len(shade.swipes) == 4 and not shade.expanded
+assert [start < end for start, end in shade.swipes] == [True, False, True, False], shade.swipes
+
+# Three lost swipes in a row are still survived.
+shade = Shade(lose=3)
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert not shade.showing and len(shade.swipes) == 4
+
+# Lines of the device's log, and how often Android rebuilt the app's screens.
+class Logged(smoke.Device):
+    def __init__(self, text):
+        super().__init__("/nonexistent")
+        self.text = text
+        self.asked = []
+
+    def sh(self, command, timeout=90):
+        self.asked.append(command)
+        if command.startswith("date "):
+            return "12-08 22:38:07.000\n"
+        return self.text
+
+device_log = "\n".join([
+    "12-08 22:38:08.100 I/ActivityThread( 4321): Relaunch all activities: handleApplicationInfoChanged",
+    "12-08 22:38:08.300 W/PhoneLauncher( 4321): cannot set the wallpaper",
+    "12-08 22:38:09.000 I/chatty  ( 1000): uid=1000 system_server expire 4 lines",
+    "12-08 22:38:10.500 I/ActivityThread( 4321): Relaunch all activities: handleApplicationInfoChanged",
+])
+device = Logged(device_log)
+since = device.clock()
+assert since == "12-08 22:38:07.000"
+assert device.rebuilds_since(since) == 2
+found = device.log_since(since, r"PhoneLauncher|Relaunch all activities")
+assert len(found) == 3 and "cannot set the wallpaper" in found[1], found
+assert any("-t '12-08 22:38:07.000'" in command for command in device.asked), device.asked
+assert Logged("").rebuilds_since(since) == 0
+assert len(Logged("\n".join(["x PhoneLauncher y"] * 90)).log_since(since, "PhoneLauncher")) == 40
+
+class Broken(smoke.Device):
+    def __init__(self):
+        super().__init__("/nonexistent")
+    def sh(self, command, timeout=90):
+        raise RuntimeError("adb went away")
+
+assert Broken().log_since(since, "anything") == []
+print("notification and panel self-test OK")

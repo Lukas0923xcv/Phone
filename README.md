@@ -207,7 +207,7 @@ For a local build, install JDK 17 and the Android SDK with platform 36 and run `
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 915 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude, taking over a whole arrangement for Undo and import), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times with the question which apps they hide at a given minute.
+`./gradlew testDebugUnitTest` runs 977 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude, taking over a whole arrangement for Undo and import), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times with the question which apps they hide at a given minute.
 
 They also cover the files behind the Claude features (rules, focus times, the list of removed notifications, the undo history), the reading of what Claude puts into a tool call, the arithmetic of the grid (which cell is under the finger, into a folder or next to it, where a page swipe ends), colours, and the texts of the app: every English text has a German one with the same blanks for numbers and names, and no text is left unused.
 
@@ -238,6 +238,8 @@ Nine steps are about Claude and the notification cleanup:
 - After a restart and an update of the app the key is still stored, Claude answers, Android has connected the cleanup again and the rule still holds.
 
 These steps talk to `ci/fake_claude.py`, a stand-in for the Claude API that runs next to the emulator. It answers from a script and refuses what the real API refuses: a wrong key, a missing version header, an unknown model, parameters the current models reject, a tool call without its result, and reasoning sent back under another model, tool list or history. Every refusal fails the step. Only the debug build can be pointed at the stand-in. It reads the address from a file in its own storage and accepts nothing but plain HTTP to the machine it runs on. The release build has no such file and no exception for plain HTTP, so the steps are skipped there.
+
+The emulator test is checked itself before it runs: `ci/smoke_selftest.py` tries its reading of the screen on made-up screens and its patience on a made-up phone that loses taps and swipes and takes its time, the way a busy emulator does. The build job runs it together with the self-test of the stand-in.
 
 The app list step also measures three things: the pages, the dock and the app list keep clear of the status bar and the navigation bar, the open app list covers the home screen completely, and the status bar stays readable above it.
 
