@@ -49,6 +49,7 @@ import io.github.lukas0923xcv.phonelauncher.model.Container
 import io.github.lukas0923xcv.phonelauncher.model.FolderItem
 import io.github.lukas0923xcv.phonelauncher.model.HomeItem
 import io.github.lukas0923xcv.phonelauncher.model.HomeLayout
+import io.github.lukas0923xcv.phonelauncher.model.Removal
 import io.github.lukas0923xcv.phonelauncher.model.ShortcutItem
 import io.github.lukas0923xcv.phonelauncher.model.WidgetItem
 import io.github.lukas0923xcv.phonelauncher.notify.CleanupService
@@ -866,14 +867,7 @@ class HomeActivity :
      */
     override fun removeFromHome(item: HomeItem) {
         undoBar.finish()
-        val folder = layout.folderOf(item)
-        // A folder of two turns back into the one app that is left. Undo then has to build the folder again.
-        val lastSibling = folder?.children?.singleOrNull { it !== item }
-        val container = item.container
-        val page = item.page
-        val x = item.x
-        val y = item.y
-        layout.remove(item)
+        val removal = Removal.of(layout, item)
         commit()
 
         val name = when (item) {
@@ -885,18 +879,7 @@ class HomeActivity :
         undoBar.show(
             getString(R.string.removed_from_home, name),
             onUndo = {
-                val backInFolder = when {
-                    folder == null -> false
-                    layout.items.any { it === folder } -> layout.addToFolder(folder, item)
-                    lastSibling != null && layout.items.any { it === lastSibling } ->
-                        layout.createFolder(lastSibling, item, folder.title) != null
-                    else -> false
-                }
-                if (!backInFolder) {
-                    // An app that came out of a folder has no cell of its own to go back to.
-                    val backInPlace = folder == null && layout.place(item, container, page, x, y)
-                    if (!backInPlace) layout.placeAnywhere(item, if (folder == null) page else workspace.currentPage)
-                }
+                removal.undo(layout, workspace.currentPage)
                 commit()
             },
             onFinal = { finalizeRemoval(item) },
