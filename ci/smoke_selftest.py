@@ -687,3 +687,160 @@ class Broken(smoke.Device):
 
 assert Broken().log_since(since, "anything") == []
 print("notification and panel self-test OK")
+
+
+# Drags, on a made-up phone whose long press comes late the way it does on a busy emulator.
+class DragPhone(smoke.Device):
+    """late: drags whose long press comes too late, so the move opens the notifications and moves nothing.
+    astray: drags that drop the item one row too low."""
+    def __init__(self, late=0, astray=0, in_list=()):
+        super().__init__("/nonexistent")
+        self.late = late
+        self.astray = astray
+        self.icons = {"Maps": (405, 612), "Photos": (663, 612)}
+        self.in_list = list(in_list)
+        self.list_open = False
+        self.shade = False
+        self.drags = []
+        self.events = []
+
+    def log(self, text):
+        self.events.append(text)
+
+    def sh(self, command, timeout=90):
+        if command == "cmd statusbar collapse":
+            self.shade = False
+        elif command == "input keyevent KEYCODE_HOME":
+            self.list_open = False
+        elif command.startswith("input swipe ") and not self.shade:
+            # The swipe up from the dock.
+            self.list_open = True
+        return ""
+
+    def drag(self, start, end, hold=smoke.DRAG_HOLD):
+        self.drags.append((start, end, hold))
+        if self.late > 0:
+            self.late -= 1
+            self.shade = True
+            return
+        if self.list_open:
+            name = next(name for name, at in self.listed() if smoke.distance(at, start) < 12)
+            self.in_list.remove(name)
+            self.list_open = False
+        else:
+            name = next(name for name, at in self.icons.items() if smoke.distance(at, start) < 12)
+        if self.astray > 0:
+            self.astray -= 1
+            end = (end[0], end[1] + 315)
+        self.icons[name] = end
+
+    def listed(self):
+        return [(name, (150 + 259 * index, 436)) for index, name in enumerate(self.in_list)]
+
+    def dump(self):
+        if self.shade:
+            row = n("android.widget.FrameLayout", "[0,500][1080,720]", pkg="com.android.systemui", children=
+                    n("android.widget.TextView", "[180,580][700,640]", pkg="com.android.systemui", text="Internet"))
+            nodes = []
+            for element in ET.fromstring(f'<hierarchy rotation="0">{row}</hierarchy>').findall("node"):
+                nodes.extend(smoke.Node(element, None).walk())
+            return nodes
+        icons = "".join(icon(name, f"[{x - 129},{y - 157}][{x + 130},{y + 158}]") for name, (x, y) in self.icons.items())
+        pages = n("android.view.ViewGroup", "[0,140][1080,2030]", children=
+                  n("android.view.ViewGroup", "[0,140][1080,2030]", children=icons))
+        extra = ""
+        if self.list_open:
+            extra = n("android.widget.LinearLayout", "[0,0][1080,2400]", children=
+                      n("android.widget.EditText", "[42,160][1038,286]", text="Search apps") +
+                      n("android.widget.GridView", "[0,300][1080,2337]", children="".join(
+                          icon(name, f"[{x - 129},{y - 126}][{x + 130},{y + 126}]") for name, (x, y) in self.listed())))
+        layer = n("android.widget.FrameLayout", "[0,0][1080,2400]", children=pages + dock + extra)
+        content = n("android.widget.FrameLayout", "[0,0][1080,2400]", rid="android:id/content", children=layer)
+        nodes = []
+        for element in ET.fromstring(f'<hierarchy rotation="0">{content}</hierarchy>').findall("node"):
+            nodes.extend(smoke.Node(element, None).walk())
+        return nodes
+
+def move(phone, name, target):
+    def plan():
+        home = phone.go_home()
+        return home.page_icon(name).center(), target
+    return phone.drag_until(
+        plan, lambda h: h if h.page_icon(name) is not None and h.page_icon(name).contains(target) else None,
+        f"{name} in its new cell")
+
+# A drag that works is done once, with the usual hold.
+phone = DragPhone()
+home = move(phone, "Maps", (405, 1242))
+assert home.page_icon("Maps").contains((405, 1242))
+assert len(phone.drags) == 1 and phone.drags[0][2] == smoke.DRAG_HOLD and phone.drag_repeats == 0
+assert not any("did not arrive" in line for line in phone.events), phone.events
+
+# A long press that comes late: the notifications are closed again and the drag is repeated, holding longer.
+phone = DragPhone(late=1)
+home = move(phone, "Maps", (405, 1242))
+assert home.page_icon("Maps").contains((405, 1242)) and not phone.shade
+assert len(phone.drags) == 2 and phone.drags[1][2] > phone.drags[0][2], phone.drags
+assert phone.drags[0][0] == phone.drags[1][0], "the repeat starts where the first try did"
+assert phone.drag_repeats == 1
+assert sum("did not arrive" in line for line in phone.events) == 1, phone.events
+
+# Twice late is still survived, the third try holds longest.
+phone = DragPhone(late=2)
+move(phone, "Maps", (405, 1242))
+assert [round(hold, 1) for _, _, hold in phone.drags] == [1.2, 2.0, 2.8], phone.drags
+assert phone.drag_repeats == 2
+
+# A drag that never starts fails the step, with what was on the screen.
+phone = DragPhone(late=99)
+try:
+    move(phone, "Maps", (405, 1242))
+    raise AssertionError("a drag that never starts must fail the step")
+except smoke.Failed as error:
+    assert "Maps in its new cell" in str(error) and "Internet" in str(error), str(error)
+assert len(phone.drags) == smoke.DRAG_TRIES
+
+# An item dropped in the wrong cell is a fault of the launcher. It is not dragged to the right one quietly.
+phone = DragPhone(astray=1)
+try:
+    move(phone, "Maps", (405, 1242))
+    raise AssertionError("a drop in the wrong cell must fail the step")
+except smoke.Failed as error:
+    assert "ended in the wrong place" in str(error) and "(405, 612)" in str(error), str(error)
+assert len(phone.drags) == 1, phone.drags
+
+# A run in which many drags need a repeat fails, even though each of them arrives in the end.
+phone = DragPhone()
+targets = [(405, 1242), (405, 927), (405, 1557), (405, 612), (405, 1242)]
+try:
+    for target in targets:
+        phone.late = 1
+        move(phone, "Maps", target)
+    raise AssertionError("more late long presses than allowed must fail the run")
+except smoke.Failed as error:
+    assert "did not start at the first try" in str(error), str(error)
+assert phone.drag_repeats == smoke.MAX_DRAG_REPEATS + 1
+
+# Out of the app list: a repeat opens the list again and takes the same app, not the next one.
+phone = DragPhone(late=1, in_list=["Calendar", "Clock", "Camera"])
+taken = {"Maps", "Photos", "Phone", "Chrome"}
+added = phone.add_from_list((405, 1242), taken)
+assert added == "Calendar" and "Calendar" in phone.icons and phone.in_list == ["Clock", "Camera"], (added, phone.in_list)
+assert len(phone.drags) == 2 and phone.drags[0][0] == phone.drags[1][0], phone.drags
+taken.add(added)
+assert phone.add_from_list((663, 1242), taken) == "Clock"
+assert len(phone.drags) == 3
+
+# A drop that only shows once the notifications are closed again counts as arrived, without a second drag.
+class SlowPhone(DragPhone):
+    def drag(self, start, end, hold=smoke.DRAG_HOLD):
+        super().drag(start, end, hold)
+        self.shade = True
+
+phone = SlowPhone()
+home = move(phone, "Maps", (405, 1242))
+assert home.page_icon("Maps").contains((405, 1242)) and len(phone.drags) == 1 and phone.drag_repeats == 0
+
+# The summary names repeated drags, so a run that needed them does not look like one that did not.
+assert "drag_repeats" in open(smoke.__file__, encoding="utf-8").read().split("===== SUMMARY =====")[0].split("results = []")[1]
+print("drag self-test OK")

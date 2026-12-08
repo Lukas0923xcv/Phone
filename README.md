@@ -243,6 +243,8 @@ These steps talk to `ci/fake_claude.py`, a stand-in for the Claude API that runs
 
 The emulator test is checked itself before it runs: `ci/smoke_selftest.py` tries its reading of the screen on made-up screens and its patience on a made-up phone that loses taps and swipes and takes its time, the way a busy emulator does. The build job runs it together with the self-test of the stand-in.
 
+A drag in the emulator test begins with a long press. On a busy emulator that press can come late, and the move after it is then a swipe that moves nothing and opens the notifications. The test checks what every drag did and repeats one that never started, holding longer. It does not repeat a drag that dropped the item in the wrong cell, it names every repeat in its summary, and more than three repeats in one run fail the run.
+
 The app list step also measures three things: the pages, the dock and the app list keep clear of the status bar and the navigation bar, the open app list covers the home screen completely, and the status bar stays readable above it.
 
 GitHub Actions runs the test on every push, on Google's emulator images (`google_apis`, x86_64, Pixel 6 profile): with the debug build on Android 13, 14 and 16, and with the release build on Android 14. That release build is signed in its job with a key that is created there and thrown away, and the key takes the same path through base64 as the real one. The screenshots and the device log of every job are attached to the workflow run as artifacts (`smoke-api33` to `smoke-api36` and `smoke-release`).

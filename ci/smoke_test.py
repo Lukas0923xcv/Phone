@@ -47,6 +47,11 @@ ROWS = 6
 # While something is dragged, the pages give up a strip of this height at the top for the bar
 # that removes an item. The same number as DRAG_STRIP_DP in HomeActivity.
 DRAG_STRIP_DP = 60
+# How long a finger rests before a drag begins to move, in seconds. Android takes 0.4 for a long press.
+DRAG_HOLD = 1.2
+# How often one drag is tried, and how many repeats a whole run may need before it fails.
+DRAG_TRIES = 3
+MAX_DRAG_REPEATS = 3
 
 # The emulator counts as busy while more than this many processes want a processor at once,
 # averaged over the last minute.
@@ -314,6 +319,8 @@ class Device:
         self.stock_home = ""
         self.stock_package = ""
         self.motion_events = False
+        # Drags that had to be done again because the long press at their start came late.
+        self.drag_repeats = 0
         self.log_lines = []
         # How often Android has reported each app as not responding.
         self.not_responding = {}
@@ -393,7 +400,7 @@ class Device:
         self.sh(f"input swipe {x} {y} {x} {y} 900")
         time.sleep(0.5)
 
-    def drag(self, start, end):
+    def drag(self, start, end, hold=DRAG_HOLD):
         """Touch and hold at start, then move to end and let go."""
         (x1, y1), (x2, y2) = start, end
         if self.motion_events:
@@ -402,8 +409,8 @@ class Device:
                 self.log("this Android has no 'input motionevent', falling back to 'input draganddrop'")
                 self.motion_events = False
         if self.motion_events:
-            # Hold still until the long press has fired for certain, then move in a few steps.
-            time.sleep(0.9)
+            # Hold still until the long press has fired, then move in a few steps.
+            time.sleep(hold)
             steps = 6
             for i in range(1, steps + 1):
                 self.sh(f"input motionevent MOVE {x1 + (x2 - x1) * i // steps} {y1 + (y2 - y1) * i // steps}")
@@ -415,6 +422,51 @@ class Device:
             millis = int(min(40000, max(8000, distance(start, end) * 32)))
             self.sh(f"input draganddrop {x1} {y1} {x2} {y2} {millis}", timeout=120)
         time.sleep(0.7)
+
+    def drag_until(self, plan, arrived, what):
+        """A drag whose outcome is checked, done again when it never started.
+
+        plan() brings the screen to where the drag begins and returns its start and end.
+        arrived(home) says whether the drag did what it should.
+
+        On a slow emulator the long press at the start of a drag can come late. The move that
+        follows is then an ordinary swipe, which moves nothing and can open the notifications.
+        That is the emulator's pace and no fault of the launcher, so the drag is done again with
+        a longer hold. A drag that moved the item somewhere else is not repeated: plan() then
+        starts from another place than before, and that fails the step. Every repeat is logged and
+        counted, and more than MAX_DRAG_REPEATS in one run fail it too, so a launcher that often
+        misses a long press does not slip through.
+        """
+        first_start = None
+        for attempt in range(DRAG_TRIES):
+            start, end = plan()
+            if first_start is None:
+                first_start = start
+            elif distance(start, first_start) > 12:
+                raise Failed(f"the drag ended in the wrong place ({what}): it began at {first_start}, "
+                             f"and the item is now at {start}")
+            self.drag(start, end, hold=DRAG_HOLD + 0.8 * attempt)
+            last = attempt == DRAG_TRIES - 1
+            try:
+                return self.wait_home(arrived, what, timeout=25 if last else 10)
+            except Failed:
+                if last:
+                    raise
+            # The swipe the drag turned into may have opened the notifications.
+            self.sh("cmd statusbar collapse")
+            time.sleep(1)
+            try:
+                # A drag that did arrive, only slowly, is not done a second time.
+                return self.wait_home(arrived, what, timeout=4)
+            except Failed:
+                pass
+            self.drag_repeats += 1
+            self.log(f"the drag did not arrive ({what}). The long press may have come late: "
+                     f"once more, holding longer (repeat {self.drag_repeats} of this run)")
+            if self.drag_repeats > MAX_DRAG_REPEATS:
+                raise Failed(f"{self.drag_repeats} drags of this run did not start at the first try, "
+                             f"the last one for: {what}")
+        raise Failed(f"did not find {what}")
 
     def drop_point(self, home, point):
         """Where a point of the page is on the screen while something is dragged.
@@ -887,20 +939,29 @@ class Device:
 
     def add_from_list(self, target, taken):
         """Drags an app out of the app list onto the page. Returns the app's name."""
-        home = self.open_drawer()
-        names = [n.desc for n in home.drawer_icons()]
-        sources = [n for n in home.drawer_icons()
-                   if n.desc not in taken and names.count(n.desc) == 1
-                   and distance(n.center(), target) > 300 and n.box[3] < self.height * 0.8]
-        if not sources:
-            raise Failed(f"found no app in the list to drag. Visible: {names}")
-        source = sources[0]
-        self.log(f"dragging {source.desc} from the app list at {source.center()} to {target}")
-        self.drag(source.center(), self.drop_point(home, target))
-        self.wait_home(
-            lambda h: h if h.drawer is None and h.page_icon(source.desc) is not None else None,
-            f"{source.desc} on the home screen after the drag")
-        return source.desc
+        chosen = []
+
+        def plan():
+            home = self.open_drawer()
+            names = [n.desc for n in home.drawer_icons()]
+            sources = [n for n in home.drawer_icons()
+                       if n.desc not in taken and names.count(n.desc) == 1
+                       and distance(n.center(), target) > 300 and n.box[3] < self.height * 0.8]
+            if chosen:
+                # A repeat takes the same app again.
+                sources = [n for n in sources if n.desc == chosen[0]]
+            if not sources:
+                raise Failed(f"found no app in the list to drag. Visible: {names}")
+            source = sources[0]
+            if not chosen:
+                chosen.append(source.desc)
+            self.log(f"dragging {source.desc} from the app list at {source.center()} to {target}")
+            return source.center(), self.drop_point(home, target)
+
+        self.drag_until(
+            plan, lambda h: h if h.drawer is None and h.page_icon(chosen[0]) is not None else None,
+            "the app on the home screen after the drag out of the app list")
+        return chosen[0]
 
     def open_home_menu(self, entry):
         home = self.go_home()
@@ -1274,16 +1335,26 @@ def step_drag(d):
     d.wait_until(lambda: APP_ID not in d.resumed(), f"{first} to open after a tap on its icon")
     home = d.go_home()
 
+    def from_page(name, end):
+        """A drag of an icon on the page to a place given by what the home screen looks like then."""
+        def plan():
+            now = d.go_home()
+            icon = now.page_icon(name)
+            if icon is None:
+                raise Failed(f"{name} is no longer on the page. On the page: {sorted(now.names())}")
+            return icon.center(), end(now)
+        return plan
+
     # Move within the page.
     target = cell_center(home.page, 0, 3)
-    d.drag(home.page_icon(first).center(), d.drop_point(home, target))
-    home = d.wait_home(
+    home = d.drag_until(
+        from_page(first, lambda now: d.drop_point(now, target)),
         lambda h: h if h.page_icon(first) is not None and h.page_icon(first).contains(target) else None,
         f"{first} in the cell it was dragged to")
 
     # One app dropped onto another makes a folder.
-    d.drag(home.page_icon(second).center(), d.drop_point(home, home.page_icon(first).center()))
-    home = d.wait_home(
+    home = d.drag_until(
+        from_page(second, lambda now: d.drop_point(now, now.page_icon(first).center())),
         lambda h: h if h.page_icon("Folder") and not h.page_icon(first) and not h.page_icon(second) else None,
         "a folder in place of the two apps")
     d.shot("folder-created")
@@ -1294,9 +1365,18 @@ def step_drag(d):
     # Out of the folder again, into the top row, which lies right below the bar that removes
     # an item. A folder with one app left turns back into that app.
     target = cell_center(home.page, 2, 0)
-    child = next(n for n in home.folder_icons() if n.desc == second)
-    d.drag(child.center(), d.drop_point(home, target))
-    home = d.wait_home(
+
+    def out_of_folder():
+        now = d.wait_home(lambda h: h, "the home screen")
+        if len(now.folder_icons()) != 2:
+            now = d.go_home()
+            d.tap(now.page_icon("Folder"))
+            now = d.wait_home(lambda h: h if len(h.folder_icons()) == 2 else None, "the open folder with both apps")
+        child = next(n for n in now.folder_icons() if n.desc == second)
+        return child.center(), d.drop_point(now, target)
+
+    home = d.drag_until(
+        out_of_folder,
         lambda h: h if h.folder is None and h.page_icon(first) and not h.page_icon("Folder")
         and h.page_icon(second) is not None and h.page_icon(second).contains(target) else None,
         "both apps back on the page, without the folder")
@@ -1307,21 +1387,33 @@ def step_drag(d):
         mover = dock_before[-1]
         slot = mover.center()
         target = cell_center(home.page, 3, 1)
-        d.drag(slot, d.drop_point(home, target))
-        home = d.wait_home(
+
+        def out_of_dock():
+            now = d.go_home()
+            icon = next((n for n in now.dock_icons() if n.desc == mover.desc), None)
+            if icon is None:
+                raise Failed(f"{mover.desc} is no longer in the dock. In the dock: {[n.desc for n in now.dock_icons()]}")
+            return icon.center(), d.drop_point(now, target)
+
+        home = d.drag_until(
+            out_of_dock,
             lambda h: h if len(h.dock_icons()) == len(dock_before) - 1 and h.page_icon(mover.desc) is not None
             and h.page_icon(mover.desc).contains(target) else None,
             f"{mover.desc} moved from the dock to the page")
-        d.drag(home.page_icon(second).center(), slot)
-        home = d.wait_home(
+        home = d.drag_until(
+            from_page(second, lambda now: slot),
             lambda h: h if any(n.desc == second for n in h.dock_icons()) and not h.page_icon(second) else None,
             f"{second} in the dock")
         d.shot("dock-changed")
 
     # Dropped on the bar at the top, an icon leaves the home screen. Undo brings it back.
     spot = home.page_icon(first).center()
-    d.drag(spot, (d.width // 2, home.workspace.box[1] + 60))
-    undo = d.wait_node(lambda n: n.text == "Undo" and n.pkg == APP_ID, "the Undo button after a removal", timeout=6)
+    # The Undo bar goes away by itself after a few seconds, so the button is taken from the same look at the screen.
+    undo = d.drag_until(
+        from_page(first, lambda now: (d.width // 2, now.workspace.box[1] + 60)),
+        lambda h: None if h.page_icon(first) else next(
+            (n for n in h.nodes if n.text == "Undo" and n.pkg == APP_ID), None),
+        f"the home screen without {first} and with the Undo button after the drop on the bar at the top")
     d.tap(undo)
     home = d.wait_home(
         lambda h: h if h.page_icon(first) is not None and h.page_icon(first).contains(spot) else None,
@@ -2621,6 +2713,9 @@ def main():
     not_run = [name for name, _, _ in steps[len(results):]]
     for name in not_run:
         summary.append(f"NOT RUN  {name}")
+    if d.drag_repeats:
+        summary.append("")
+        summary.append(f"{d.drag_repeats} drag(s) had to be done again because the long press came late")
     text = "\n".join(summary)
     print("\n===== SUMMARY =====\n" + text, flush=True)
     with open(os.path.join(out_dir, "summary.txt"), "w") as handle:
