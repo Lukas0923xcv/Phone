@@ -295,6 +295,23 @@ class HomeLayout(columns: Int, rows: Int, dockSlots: Int) {
         }
     }
 
+    /**
+     * Takes over a whole other arrangement, as an import and an undo do. This object stays the
+     * same, so nobody holds a stale one. The items move over, so [other] is not to be used after.
+     */
+    fun replaceWith(other: HomeLayout) {
+        if (other === this) return
+        items.clear()
+        resize(other.columns, other.rows, other.dockSlots)
+        // The other layout was read from a file, which bounds its page count.
+        restorePageCount(other.pageCount)
+        for (item in other.allItemsDeep()) noteExistingId(item.id)
+        for (item in other.items.toList()) {
+            if (!place(item, item.container, item.page, item.x, item.y)) placeAnywhere(item)
+        }
+        trimEmptyPages()
+    }
+
     private fun detach(item: HomeItem) {
         val folder = folderOf(item)
         if (folder != null) {

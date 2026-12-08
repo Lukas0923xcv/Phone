@@ -19,7 +19,7 @@ import kotlin.random.Random
  */
 class HomeLayoutInvariantTest {
 
-    private class Session(seed: Int) {
+    internal class Session(seed: Int) {
         val random = Random(seed)
         val layout = HomeLayout(random.nextInt(3, 8), random.nextInt(4, 10), random.nextInt(3, 8))
         /** Everything that has to be on the home screen: placed and not removed since. */

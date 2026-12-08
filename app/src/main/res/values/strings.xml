@@ -139,7 +139,6 @@
     <string name="assistant_undo">Undo</string>
     <string name="assistant_mic">Speak</string>
     <string name="assistant_send">Send</string>
-    <string name="assistant_you">You: %1$s</string>
     <string name="assistant_thinking">Claude is working on it</string>
     <string name="assistant_nothing">Claude had no answer to that.</string>
     <string name="assistant_strong_model">This one went to the larger model, which costs more.</string>

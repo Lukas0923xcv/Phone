@@ -136,7 +136,6 @@
     <string name="assistant_undo">Rückgängig</string>
     <string name="assistant_mic">Sprechen</string>
     <string name="assistant_send">Senden</string>
-    <string name="assistant_you">Du: %1$s</string>
     <string name="assistant_thinking">Claude arbeitet daran</string>
     <string name="assistant_nothing">Darauf hatte Claude keine Antwort.</string>
     <string name="assistant_strong_model">Diese Anfrage ging an das grössere Modell, das mehr kostet.</string>

@@ -59,15 +59,7 @@ class LayoutRepository(context: Context) {
 
     /** Replaces the whole arrangement, used by import. The object stays the same so nobody holds a stale one. */
     fun replaceWith(other: HomeLayout) {
-        layout.items.clear()
-        layout.resize(other.columns, other.rows, other.dockSlots)
-        // The other layout was read from a file, which bounds its page count.
-        layout.restorePageCount(other.pageCount)
-        for (item in other.allItemsDeep()) layout.noteExistingId(item.id)
-        for (item in other.items.toList()) {
-            if (!layout.place(item, item.container, item.page, item.x, item.y)) layout.placeAnywhere(item)
-        }
-        layout.trimEmptyPages()
+        layout.replaceWith(other)
         save()
     }
 
