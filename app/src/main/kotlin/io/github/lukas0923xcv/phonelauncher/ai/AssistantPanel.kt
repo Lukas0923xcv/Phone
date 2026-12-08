@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -54,7 +58,7 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
     private val busyRow = LinearLayout(context)
     private val busyText = TextView(context)
     private val input = PlainEditText(context)
-    private val transcript = StringBuilder()
+    private val transcript = SpannableStringBuilder()
 
     /** The height between the status bar and the keyboard or navigation bar, from the last insets. */
     private var availableHeight = 0
@@ -99,6 +103,9 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
         conversation.setTextIsSelectable(true)
         scroll.addView(conversation, MATCH_PARENT, WRAP_CONTENT)
         scroll.isVerticalScrollBarEnabled = true
+        // Text that scrolls under the title fades out instead of showing half a line.
+        scroll.isVerticalFadingEdgeEnabled = true
+        scroll.setFadingEdgeLength(dp(24))
         card.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
 
         busyRow.orientation = LinearLayout.HORIZONTAL
@@ -214,20 +221,27 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
     }
 
     fun clearConversation() {
-        transcript.setLength(0)
+        transcript.clear()
+        transcript.clearSpans()
         conversation.text = ""
         showPreview(emptyList())
         undoButton.visibility = View.GONE
     }
 
-    fun addUserLine(text: String) = addLine(context.getString(R.string.assistant_you, text))
+    /** The user's own lines are set apart by colour, which works in any language. */
+    fun addUserLine(text: String) = addLine(text, context.getColor(R.color.accent))
 
-    fun addClaudeLine(text: String) = addLine(text)
+    fun addClaudeLine(text: String) = addLine(text, null)
 
-    private fun addLine(text: String) {
+    private fun addLine(text: String, color: Int?) {
         if (transcript.isNotEmpty()) transcript.append("\n\n")
+        val start = transcript.length
         transcript.append(text)
-        conversation.text = transcript
+        if (color != null) {
+            transcript.setSpan(ForegroundColorSpan(color), start, transcript.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            transcript.setSpan(StyleSpan(Typeface.BOLD), start, transcript.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        conversation.text = SpannableStringBuilder(transcript)
         // fullScroll would move the focus out of the input field and close the keyboard.
         scroll.post { scroll.scrollTo(0, conversation.height) }
         applyInsetsLater()

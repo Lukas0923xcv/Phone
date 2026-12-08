@@ -47,6 +47,11 @@ class Prefs(context: Context) {
         get() = store.getString(KEY_ICON_TINT, null)?.takeIf { it == TINT_WALLPAPER || parseColor(it) != null }
         set(value) = store.edit().putString(KEY_ICON_TINT, value).apply()
 
+    /** Learn on the phone from swiped-away and opened notifications, and remove what looks unwanted. */
+    var localFilter: Boolean
+        get() = store.getBoolean(KEY_LOCAL_FILTER, true)
+        set(value) = store.edit().putBoolean(KEY_LOCAL_FILTER, value).apply()
+
     var assistantEnabled: Boolean
         get() = store.getBoolean(KEY_ASSISTANT, false)
         set(value) = store.edit().putBoolean(KEY_ASSISTANT, value).apply()
@@ -70,6 +75,7 @@ class Prefs(context: Context) {
         const val FILE = "settings"
         const val KEY_ICON_TINT = "icon_tint"
         const val TINT_WALLPAPER = "wallpaper"
+        const val KEY_LOCAL_FILTER = "notification_local_filter"
         const val KEY_ASSISTANT = "assistant_enabled"
         const val KEY_AUTO_SORT = "auto_sort"
         const val KEY_CLEANUP = "notification_cleanup"

@@ -25,7 +25,14 @@ import java.util.concurrent.Executors
  */
 class CleanupService : NotificationListenerService() {
 
+    /** For calls to Claude, which can take seconds. */
     private val worker = Executors.newSingleThreadExecutor()
+
+    /**
+     * Android calls this service on the main thread, which the home screen shares. Reading the
+     * rules and writing the list of removed notifications happen here instead.
+     */
+    private val local = Executors.newSingleThreadExecutor()
 
     override fun onListenerConnected() {
         current = WeakReference(this)
@@ -38,12 +45,45 @@ class CleanupService : NotificationListenerService() {
     override fun onDestroy() {
         if (current?.get() === this) current = null
         worker.shutdownNow()
+        local.shutdownNow()
         super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (!launcherApp.prefs.cleanupEnabled) return
+        try {
+            local.execute { handle(sbn) }
+        } catch (e: Exception) {
+            // The service is shutting down.
+        }
+    }
+
+    /**
+     * Learns from what the user does with a notification: swiped away means unwanted, opened
+     * means wanted. Clearing all at once says nothing about a single one and is not used.
+     */
+    override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap?, reason: Int) {
         val app = launcherApp
-        if (!app.prefs.cleanupEnabled) return
+        if (!app.prefs.cleanupEnabled || !app.prefs.localFilter) return
+        val unwanted = when (reason) {
+            REASON_CANCEL -> true
+            REASON_CLICK -> false
+            else -> return
+        }
+        if (sbn.packageName == packageName || !sbn.isClearable) return
+        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        try {
+            local.execute {
+                val facts = factsOf(this, sbn)
+                if (!NotificationJudge.isProtected(facts)) app.localFilter.learn(facts, unwanted)
+            }
+        } catch (e: Exception) {
+            // The service is shutting down.
+        }
+    }
+
+    private fun handle(sbn: StatusBarNotification) {
+        val app = launcherApp
         if (sbn.packageName == packageName || !sbn.isClearable) return
         // A group summary goes away by itself with its last child.
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
@@ -62,7 +102,11 @@ class CleanupService : NotificationListenerService() {
 
         when (NotificationJudge.judge(facts, app.claude.rules())) {
             Verdict.REMOVE -> remove(sbn, facts, "rule")
-            Verdict.UNDECIDED -> if (app.prefs.askClaudeAboutUnknown && withinBudget()) askClaude(sbn, facts)
+            Verdict.UNDECIDED -> when {
+                app.prefs.localFilter && app.localFilter.isReady() &&
+                    app.localFilter.unwantedChance(facts) >= LocalFilter.THRESHOLD -> remove(sbn, facts, "filter")
+                app.prefs.askClaudeAboutUnknown && withinBudget() -> askClaude(sbn, facts)
+            }
             Verdict.KEEP, Verdict.PROTECTED -> {}
         }
     }

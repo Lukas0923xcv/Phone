@@ -227,4 +227,10 @@
     <string name="icon_color_custom_text">Eine Farbe als #RRGGBB, zum Beispiel #3F6E6A. Jedes Symbol wird in Abstufungen davon gezeichnet.</string>
     <string name="icon_color_invalid">Das ist keine Farbe in der Form #RRGGBB</string>
     <string name="settings_api_key_failed">Der Schlüssel konnte auf diesem Telefon nicht gespeichert werden</string>
+    <string name="settings_local_filter">Auf dem Telefon lernen, was mich nicht interessiert</string>
+    <string name="settings_local_filter_note">Lernt aus Benachrichtigungen, die du wegwischst, und solchen, die du öffnest. Nichts verlässt das Telefon.</string>
+    <string name="settings_local_filter_learning">Aus %1$d Benachrichtigungen gelernt. Es entfernt erst etwas, wenn es mindestens 10 weggewischte und 10 geöffnete gesehen hat. Tippen, um neu zu beginnen.</string>
+    <string name="settings_local_filter_ready">Aus %1$d Benachrichtigungen gelernt, entfernt, was unerwünscht aussieht. Öffne eine fälschlich entfernte in der Liste unten, damit es dazulernt. Tippen, um neu zu beginnen.</string>
+    <string name="settings_local_filter_forget">Alles vergessen, was der Filter gelernt hat?</string>
+    <string name="cleaned_by_filter">durch den Filter auf dem Telefon</string>
 </resources>

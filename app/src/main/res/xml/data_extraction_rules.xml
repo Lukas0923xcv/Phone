@@ -9,10 +9,12 @@
         <exclude domain="sharedpref" path="safety.xml" />
         <exclude domain="sharedpref" path="secret.xml" />
         <exclude domain="file" path="claude/cleaned.json" />
+        <exclude domain="file" path="claude/filter.json" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="safety.xml" />
         <exclude domain="sharedpref" path="secret.xml" />
         <exclude domain="file" path="claude/cleaned.json" />
+        <exclude domain="file" path="claude/filter.json" />
     </device-transfer>
 </data-extraction-rules>

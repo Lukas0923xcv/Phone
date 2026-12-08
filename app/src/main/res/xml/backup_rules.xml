@@ -4,4 +4,5 @@
     <exclude domain="sharedpref" path="safety.xml" />
     <exclude domain="sharedpref" path="secret.xml" />
     <exclude domain="file" path="claude/cleaned.json" />
+    <exclude domain="file" path="claude/filter.json" />
 </full-backup-content>

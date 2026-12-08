@@ -1,5 +1,6 @@
 package io.github.lukas0923xcv.phonelauncher
 
+import io.github.lukas0923xcv.phonelauncher.notify.LocalFilter
 import android.app.Application
 import android.content.Context
 import io.github.lukas0923xcv.phonelauncher.ai.ApiKeyStore
@@ -18,6 +19,7 @@ class LauncherApp : Application() {
     val layouts: LayoutRepository by lazy { LayoutRepository(this) }
     val claude: ClaudeData by lazy { ClaudeData(this) }
     val apiKey: ApiKeyStore by lazy { ApiKeyStore(this) }
+    val localFilter: LocalFilter by lazy { LocalFilter(java.io.File(filesDir, "claude/filter.json")) }
 
     override fun onCreate() {
         super.onCreate()

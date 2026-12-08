@@ -21,6 +21,7 @@ import io.github.lukas0923xcv.phonelauncher.ai.ActionRunner
 import io.github.lukas0923xcv.phonelauncher.launcherApp
 import io.github.lukas0923xcv.phonelauncher.notify.CleanupService
 import io.github.lukas0923xcv.phonelauncher.notify.FocusTime
+import io.github.lukas0923xcv.phonelauncher.notify.NotificationFacts
 import io.github.lukas0923xcv.phonelauncher.notify.NotificationRule
 import io.github.lukas0923xcv.phonelauncher.ui.PlainEditText
 import io.github.lukas0923xcv.phonelauncher.ui.dp
@@ -42,6 +43,8 @@ class ClaudeSettings(private val screen: SettingsActivity) {
     private lateinit var cleanupSwitch: Switch
     private lateinit var cleanupStatus: TextView
     private lateinit var askSwitch: Switch
+    private lateinit var filterSwitch: Switch
+    private lateinit var filterStatus: TextView
     private lateinit var rulesValue: TextView
     private lateinit var cleanedValue: TextView
     private lateinit var focusValue: TextView
@@ -74,6 +77,13 @@ class ClaudeSettings(private val screen: SettingsActivity) {
             setOnClickListener { showAccessSetup() }
         }
         column.addView(cleanupStatus)
+        filterSwitch = screen.switchRow(R.string.settings_local_filter, prefs.localFilter) { on ->
+            prefs.localFilter = on
+            refresh()
+        }
+        column.addView(filterSwitch)
+        filterStatus = screen.note(R.string.settings_local_filter_note).apply { setOnClickListener { forgetFilter() } }
+        column.addView(filterStatus)
         askSwitch = screen.switchRow(R.string.settings_ask_claude, prefs.askClaudeAboutUnknown) { on ->
             prefs.askClaudeAboutUnknown = on
             if (on && !app.apiKey.hasKey) editKey()
@@ -92,6 +102,12 @@ class ClaudeSettings(private val screen: SettingsActivity) {
         screen.setQuietly(autoSortSwitch, prefs.autoSort)
         screen.setQuietly(cleanupSwitch, prefs.cleanupEnabled)
         screen.setQuietly(askSwitch, prefs.askClaudeAboutUnknown)
+        screen.setQuietly(filterSwitch, prefs.localFilter)
+        val learned = app.localFilter.learnedCount()
+        filterStatus.text = screen.getString(
+            if (app.localFilter.isReady()) R.string.settings_local_filter_ready else R.string.settings_local_filter_learning,
+            learned,
+        )
         historyValue.text = count(app.claude.history().size)
         cleanupStatus.visibility =
             if (prefs.cleanupEnabled && !CleanupService.hasAccess(screen)) View.VISIBLE else View.GONE
@@ -239,6 +255,7 @@ class ClaudeSettings(private val screen: SettingsActivity) {
                 when (c.reason) {
                     "claude" -> R.string.cleaned_by_claude
                     "focus" -> R.string.cleaned_by_focus
+                    "filter" -> R.string.cleaned_by_filter
                     else -> R.string.cleaned_by_rule
                 },
             )
@@ -246,7 +263,15 @@ class ClaudeSettings(private val screen: SettingsActivity) {
         }.toTypedArray()
         AlertDialog.Builder(screen)
             .setTitle(R.string.settings_cleaned)
-            .setItems(labels) { _, which -> openCleaned(cleaned[which].key, cleaned[which].packageName) }
+            .setItems(labels) { _, which ->
+                val c = cleaned[which]
+                // Opening one that was removed by guessing tells the filter it guessed wrong.
+                if (c.reason == "filter" || c.reason == "claude") {
+                    val facts = NotificationFacts(c.packageName, c.appLabel, c.title, c.text)
+                    Thread { app.localFilter.learn(facts, unwanted = false, weight = 3) }.start()
+                }
+                openCleaned(c.key, c.packageName)
+            }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
@@ -271,6 +296,18 @@ class ClaudeSettings(private val screen: SettingsActivity) {
         }
         val launch = screen.packageManager.getLaunchIntentForPackage(packageName)
         if (launch == null) toast(R.string.app_not_available) else screen.open(launch)
+    }
+
+    private fun forgetFilter() {
+        AlertDialog.Builder(screen)
+            .setTitle(R.string.settings_local_filter)
+            .setMessage(R.string.settings_local_filter_forget)
+            .setPositiveButton(R.string.delete) { _, _ ->
+                app.localFilter.forget()
+                refresh()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     // Focus times

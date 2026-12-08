@@ -242,13 +242,14 @@ class HomeActivity :
             return
         }
         dragLayer.animate().cancel()
-        dragLayer.animate().alpha(0f).setDuration(120).start()
+        // withLayer: fading the whole screen without one redraws every icon and widget each frame.
+        dragLayer.animate().alpha(0f).setDuration(120).withLayer().start()
     }
 
     private fun showContent() {
         ownOverlayOpening = false
         dragLayer.animate().cancel()
-        if (dragLayer.alpha < 1f) dragLayer.animate().alpha(1f).setDuration(120).start()
+        if (dragLayer.alpha < 1f) dragLayer.animate().alpha(1f).setDuration(120).withLayer().start()
     }
 
     override fun onStop() {
@@ -368,10 +369,9 @@ class HomeActivity :
             background = roundedBackground(getColor(R.color.surface), dp(22).toFloat())
             setPadding(dp(18), 0, dp(18), 0)
             elevation = dp(2).toFloat()
-            setOnClickListener { assistant.open(showKeyboard = true) }
+            setOnClickListener { openAssistant(showKeyboard = true, voice = false) }
             setOnLongClickListener {
-                assistant.open(showKeyboard = false)
-                assistant.onAssistantMic()
+                openAssistant(showKeyboard = false, voice = true)
                 true
             }
             visibility = View.GONE
@@ -406,17 +406,27 @@ class HomeActivity :
 
     /** The Claude bar shows once it is switched on in the settings and an API key is stored. */
     private fun updateAssistantBar() {
-        val show = assistant.isAvailable
+        val available = assistant.isAvailable
+        if (!available && assistant.isOpen) assistant.close()
+        val show = available && !drawer.isOpen
         if (show == (assistantBar.visibility == View.VISIBLE)) return
-        assistantBar.visibility = if (show) View.VISIBLE else View.GONE
-        if (!show && assistant.isOpen) assistant.close()
+        // INVISIBLE keeps the room for the bar, so the pages do not jump while the app list opens.
+        assistantBar.visibility = if (show) View.VISIBLE else if (available) View.INVISIBLE else View.GONE
         applyInsets()
+    }
+
+    private fun openAssistant(showKeyboard: Boolean, voice: Boolean) {
+        itemPopup.dismiss()
+        folderPopup.close()
+        if (drawer.isOpen) drawer.close(animate = false)
+        assistant.open(showKeyboard)
+        if (voice) assistant.onAssistantMic()
     }
 
     private fun applyInsets() {
         val dockHeight = app.icons.iconSizePx + dp(28)
         val indicatorHeight = dp(18)
-        val barSpace = if (assistantBar.visibility == View.VISIBLE) dp(44) + dp(8) else 0
+        val barSpace = if (assistantBar.visibility != View.GONE) dp(44) + dp(8) else 0
         (workspace.layoutParams as FrameLayout.LayoutParams).setMargins(
             bars.left, bars.top + dp(4), bars.right, bars.bottom + dockHeight + barSpace + indicatorHeight + dp(6),
         )
@@ -1080,7 +1090,11 @@ class HomeActivity :
         showMenu(actions, view)
     }
 
-    override fun onDrawerOpenChanged() = applyBarTone()
+    override fun onDrawerOpenChanged() {
+        applyBarTone()
+        // The bar has a shadow, which draws it above the app list. It belongs to the home screen only.
+        updateAssistantBar()
+    }
 
     private fun addAppToHome(entry: AppEntry) {
         val item = AppItem(entry.component.packageName, entry.component.className, entry.userSerial, entry.label)

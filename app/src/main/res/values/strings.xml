@@ -232,4 +232,10 @@
     <string name="icon_color_custom_text">A colour as #RRGGBB, for example #3F6E6A. Every icon is drawn in shades of it.</string>
     <string name="icon_color_invalid">That is not a colour in the form #RRGGBB</string>
     <string name="settings_api_key_failed">The key could not be stored on this phone</string>
+    <string name="settings_local_filter">Learn on the phone what I do not care about</string>
+    <string name="settings_local_filter_note">Learns from notifications you swipe away and ones you open. Nothing leaves the phone.</string>
+    <string name="settings_local_filter_learning">Learned from %1$d notifications. It starts removing once it has seen at least 10 swiped away and 10 opened. Tap to start over.</string>
+    <string name="settings_local_filter_ready">Learned from %1$d notifications and removes what looks unwanted. Open a wrongly removed one in the list below to teach it. Tap to start over.</string>
+    <string name="settings_local_filter_forget">Forget everything the filter learned?</string>
+    <string name="cleaned_by_filter">by the filter on the phone</string>
 </resources>

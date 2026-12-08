@@ -26,11 +26,18 @@ class ClaudeData(context: Context) {
 
     // Notification rules
 
+    // Rules and focus times are read for every notification and every return to the home screen,
+    // so they are kept in memory after the first read.
+    private var rulesCache: List<NotificationRule>? = null
+    private var focusCache: List<FocusTime>? = null
+
     @Synchronized
-    fun rules(): List<NotificationRule> = NotificationRule.listFromJson(readArray(rulesFile))
+    fun rules(): List<NotificationRule> =
+        rulesCache ?: NotificationRule.listFromJson(readArray(rulesFile)).also { rulesCache = it }
 
     @Synchronized
     fun setRules(rules: List<NotificationRule>) {
+        rulesCache = rules.toList()
         writeArray(rulesFile, NotificationRule.listToJson(rules))
         changed()
     }
@@ -41,10 +48,12 @@ class ClaudeData(context: Context) {
     // Focus times
 
     @Synchronized
-    fun focusTimes(): List<FocusTime> = FocusTime.listFromJson(readArray(focusFile))
+    fun focusTimes(): List<FocusTime> =
+        focusCache ?: FocusTime.listFromJson(readArray(focusFile)).also { focusCache = it }
 
     @Synchronized
     fun setFocusTimes(list: List<FocusTime>) {
+        focusCache = list.toList()
         writeArray(focusFile, FocusTime.listToJson(list))
         changed()
     }

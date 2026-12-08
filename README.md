@@ -122,6 +122,8 @@ For a wallpaper, the launcher narrows your photos down on the phone (by date, al
 
 Rules are made by telling Claude in the bar, for example "remove all Temu offers" or "always keep messages from my mother". Keep rules win over remove rules. The rules are checked on the phone and cost nothing.
 
+"Learn on the phone what I do not care about" (on by default with the cleanup) is a small word-counting filter that runs only on the phone. It learns from the notifications you swipe away and the ones you open, and once it has seen at least 10 of each it removes new ones it is at least 92 % sure you would swipe away. Opening a wrongly removed one in the 24-hour list teaches it. No notification text leaves the phone this way.
+
 With "Ask Claude about notifications no rule covers", a notification that matches no rule goes to Haiku with its app, title and text, and Haiku decides between remove and keep, keeping it when in doubt. At most 40 notifications an hour are sent, which bounds the cost.
 
 Never removed, whatever a rule or Claude says: notifications that cannot be swiped away (calls, music, navigation, downloads), notifications with a login code, and notifications from banking and payment apps. Removed notifications stay listed for 24 hours under "Removed in the last 24 hours"; tapping one opens it.
