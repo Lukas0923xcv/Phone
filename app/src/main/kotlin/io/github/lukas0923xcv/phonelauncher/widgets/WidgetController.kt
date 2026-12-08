@@ -16,7 +16,6 @@ import android.util.SizeF
 import android.view.View
 import io.github.lukas0923xcv.phonelauncher.LauncherApp
 import io.github.lukas0923xcv.phonelauncher.model.WidgetItem
-import kotlin.math.ceil
 
 /**
  * Everything about widgets: asking Android for them, the permission and
@@ -284,21 +283,17 @@ class WidgetController(
 
         /** How many cells a widget wants, from what its developer declared. */
         fun spansFor(info: AppWidgetProviderInfo, cellWidth: Int, cellHeight: Int, columns: Int, rows: Int): Pair<Int, Int> {
-            if (Build.VERSION.SDK_INT >= 31 && info.targetCellWidth > 0 && info.targetCellHeight > 0) {
-                return info.targetCellWidth.coerceIn(1, columns) to info.targetCellHeight.coerceIn(1, rows)
-            }
-            val x = if (cellWidth > 0) ceil(info.minWidth / cellWidth.toFloat()).toInt() else 2
-            val y = if (cellHeight > 0) ceil(info.minHeight / cellHeight.toFloat()).toInt() else 1
-            return x.coerceIn(1, columns) to y.coerceIn(1, rows)
+            val declared = Build.VERSION.SDK_INT >= 31
+            return WidgetMath.spans(
+                if (declared) info.targetCellWidth else 0, if (declared) info.targetCellHeight else 0,
+                info.minWidth, info.minHeight, cellWidth, cellHeight, columns, rows,
+            )
         }
 
         /** A cell's size in pixels when no page is at hand to measure. Close enough to choose a widget's span. */
         fun estimatedCell(context: Context, columns: Int, rows: Int): Pair<Int, Int> {
             val metrics = context.resources.displayMetrics
-            val width = metrics.widthPixels - (16 * metrics.density).toInt()
-            // Status bar, navigation bar, dock and page dots together take about this much.
-            val height = metrics.heightPixels - (190 * metrics.density).toInt()
-            return (width / columns).coerceAtLeast(1) to (height / rows).coerceAtLeast(1)
+            return WidgetMath.estimatedCell(metrics.widthPixels, metrics.heightPixels, metrics.density, columns, rows)
         }
     }
 }

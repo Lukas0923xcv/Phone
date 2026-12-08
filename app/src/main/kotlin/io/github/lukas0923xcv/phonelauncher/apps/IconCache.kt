@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
@@ -102,7 +101,7 @@ class IconCache(context: Context) {
 
     /** Forgets the icons of one app, after it was updated. */
     fun forgetPackage(packageName: String) {
-        val ofPackage = { key: String -> key.startsWith("$packageName/") || key.startsWith("shortcut:$packageName/") }
+        val ofPackage = { key: String -> AppListMath.isIconOfPackage(key, packageName) }
         for (key in cache.snapshot().keys) {
             if (ofPackage(key)) cache.remove(key)
         }
@@ -254,10 +253,11 @@ class IconCache(context: Context) {
      * its shapes and light and dark parts, mapped onto shades of the colour.
      */
     private fun renderTinted(drawable: Drawable, size: Int, color: Int): Bitmap {
-        val plate = color
-        val dark = blend(color, Color.BLACK, 0.55f)
-        val light = blend(color, Color.WHITE, 0.85f)
-        val mark = if (luminance(plate) > 0.5f) blend(color, Color.BLACK, 0.7f) else light
+        val shades = ColorMath.shades(color)
+        val plate = shades.plate
+        val dark = shades.dark
+        val light = shades.light
+        val mark = shades.mark
         if (drawable is AdaptiveIconDrawable) {
             val mono = drawable.monochrome?.mutate()
             val front = if (mono != null) {
@@ -274,28 +274,7 @@ class IconCache(context: Context) {
         return out
     }
 
-    /** Maps black to [dark] and white to [light], by brightness. Transparency stays. */
-    private fun duotone(dark: Int, light: Int): ColorMatrixColorFilter {
-        fun row(d: Int, l: Int): FloatArray {
-            val span = (l - d) / 255f
-            return floatArrayOf(0.299f * span, 0.587f * span, 0.114f * span, 0f, d.toFloat())
-        }
-        val r = row(Color.red(dark), Color.red(light))
-        val g = row(Color.green(dark), Color.green(light))
-        val b = row(Color.blue(dark), Color.blue(light))
-        return ColorMatrixColorFilter(ColorMatrix(r + g + b + floatArrayOf(0f, 0f, 0f, 1f, 0f)))
-    }
+    private fun duotone(dark: Int, light: Int) = ColorMatrixColorFilter(ColorMatrix(ColorMath.duotone(dark, light)))
 
-    private fun blend(a: Int, b: Int, amount: Float): Int {
-        fun mix(x: Int, y: Int) = (x + (y - x) * amount).toInt().coerceIn(0, 255)
-        return Color.rgb(mix(Color.red(a), Color.red(b)), mix(Color.green(a), Color.green(b)), mix(Color.blue(a), Color.blue(b)))
-    }
-
-    private fun luminance(color: Int): Float =
-        (0.299f * Color.red(color) + 0.587f * Color.green(color) + 0.114f * Color.blue(color)) / 255f
-
-    private fun cacheBytes(): Int {
-        val sixth = Runtime.getRuntime().maxMemory() / 6
-        return sixth.coerceIn(8L * 1024 * 1024, 48L * 1024 * 1024).toInt()
-    }
+    private fun cacheBytes(): Int = ColorMath.cacheBytes(Runtime.getRuntime().maxMemory())
 }

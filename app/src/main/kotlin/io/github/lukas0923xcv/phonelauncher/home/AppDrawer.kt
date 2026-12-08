@@ -23,6 +23,7 @@ import android.widget.SectionIndexer
 import android.widget.TextView
 import io.github.lukas0923xcv.phonelauncher.R
 import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
+import io.github.lukas0923xcv.phonelauncher.apps.AppListMath
 import io.github.lukas0923xcv.phonelauncher.apps.SearchUtil
 import io.github.lukas0923xcv.phonelauncher.launcherApp
 import io.github.lukas0923xcv.phonelauncher.ui.PlainEditText
@@ -179,14 +180,7 @@ class AppDrawer(context: Context) : LinearLayout(context) {
 
     private fun applyFilter() {
         val query = SearchUtil.normalize(search.text.toString())
-        adapter.items = if (query.isEmpty()) {
-            allApps
-        } else {
-            allApps.mapNotNull { app ->
-                val rank = SearchUtil.rank(app.normalizedLabel, query)
-                if (rank < 0) null else rank to app
-            }.sortedBy { it.first }.map { it.second }
-        }
+        adapter.items = AppListMath.search(allApps, query) { it.normalizedLabel }
         adapter.searching = query.isNotEmpty()
         adapter.notifyDataSetChanged()
         emptyText.visibility = if (adapter.items.isEmpty() && query.isNotEmpty()) VISIBLE else GONE
@@ -242,8 +236,7 @@ class AppDrawer(context: Context) : LinearLayout(context) {
             }
         var searching = false
 
-        private var sections: Array<String>? = null
-        private var sectionStarts: IntArray = IntArray(0)
+        private var sections: AppListMath.Sections? = null
 
         override fun getCount(): Int = items.size
         override fun getItem(position: Int): AppEntry = items[position]
@@ -282,42 +275,13 @@ class AppDrawer(context: Context) : LinearLayout(context) {
             return view
         }
 
-        private fun buildSections() {
-            val names = ArrayList<String>()
-            val starts = ArrayList<Int>()
-            var last: String? = null
-            items.forEachIndexed { index, app ->
-                // Without accents, so that "Ämter" files under A and the letters stay in one run.
-                val first = app.normalizedLabel.take(1).uppercase()
-                val letter = if (first.isNotEmpty() && first[0].isLetter()) first else "#"
-                if (letter != last) {
-                    names.add(letter)
-                    starts.add(index)
-                    last = letter
-                }
-            }
-            sections = names.toTypedArray()
-            sectionStarts = starts.toIntArray()
-        }
+        private fun sections(): AppListMath.Sections =
+            sections ?: AppListMath.sections(items.map { it.normalizedLabel }).also { sections = it }
 
-        override fun getSections(): Array<String> {
-            if (sections == null) buildSections()
-            return sections!!
-        }
+        override fun getSections(): Array<String> = sections().names
 
-        override fun getPositionForSection(sectionIndex: Int): Int {
-            if (sections == null) buildSections()
-            if (sectionStarts.isEmpty()) return 0
-            return sectionStarts[sectionIndex.coerceIn(0, sectionStarts.size - 1)]
-        }
+        override fun getPositionForSection(sectionIndex: Int): Int = sections().positionFor(sectionIndex)
 
-        override fun getSectionForPosition(position: Int): Int {
-            if (sections == null) buildSections()
-            var section = 0
-            for (i in sectionStarts.indices) {
-                if (sectionStarts[i] <= position) section = i else break
-            }
-            return section
-        }
+        override fun getSectionForPosition(position: Int): Int = sections().sectionFor(position)
     }
 }

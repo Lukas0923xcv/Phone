@@ -4,6 +4,7 @@ import io.github.lukas0923xcv.phonelauncher.notify.LocalFilter
 import android.app.Application
 import android.content.Context
 import io.github.lukas0923xcv.phonelauncher.ai.ApiKeyStore
+import io.github.lukas0923xcv.phonelauncher.ai.AssistantSession
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeData
 import io.github.lukas0923xcv.phonelauncher.apps.AppRepository
 import io.github.lukas0923xcv.phonelauncher.apps.IconCache
@@ -20,6 +21,9 @@ class LauncherApp : Application() {
     val claude: ClaudeData by lazy { ClaudeData(this) }
     val apiKey: ApiKeyStore by lazy { ApiKeyStore(this) }
     val localFilter: LocalFilter by lazy { LocalFilter(java.io.File(filesDir, "claude/filter.json")) }
+
+    /** The chat with Claude. It outlives the home screen, which Android rebuilds now and then. */
+    val assistantSession: AssistantSession by lazy { AssistantSession(this) }
 
     override fun onCreate() {
         super.onCreate()

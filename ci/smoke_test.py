@@ -587,6 +587,23 @@ class Device:
         else:
             self.sh(f"run-as {APP_ID} rm -f files/{name}")
 
+    def clock(self):
+        """The device's own time, in the form its log takes for 'since'."""
+        return self.sh("date +'%m-%d %H:%M:%S.000'").strip()
+
+    def log_since(self, since, pattern, limit=40):
+        """Lines of the device's log since a moment of its own clock that match a pattern, newest last."""
+        try:
+            out = self.sh(f"logcat -d -v time -t '{since}'", timeout=60)
+        except Exception:
+            return []
+        wanted = re.compile(pattern)
+        return [line[:300] for line in out.splitlines() if wanted.search(line)][-limit:]
+
+    def rebuilds_since(self, since):
+        """How often Android built this app's screens anew since then, as a change of the system colours makes it do."""
+        return len(self.log_since(since, r"Relaunch all activities", limit=1000))
+
     def own_crashes(self):
         """Stack traces of crashes of this app that are in the log right now."""
         out = self.sh("logcat -d -b crash -v brief", timeout=60)
@@ -1032,21 +1049,40 @@ class Device:
         return start >= 0 and "notify.CleanupService" in out[start:start + 2500]
 
     def swipe_notification_away(self, tag, title):
-        for direction in (1, -1):
+        """Swipes a notification out of the shade, as a person does who does not want it."""
+        seen = ""
+        for attempt in range(4):
+            if f"|{tag}|" not in self.active_notifications():
+                return
             self.sh("cmd statusbar expand-notifications")
-            time.sleep(1.5)
-            node = self.wait_node(lambda n: n.text == title and n.pkg != APP_ID,
-                                  f"the notification '{title}' in the shade")
-            x, y = node.center()
-            end = self.width - 5 if direction > 0 else 5
-            self.sh(f"input swipe {x} {y} {end} {y} 200")
-            time.sleep(1.5)
-            gone = f"|{tag}|" not in self.active_notifications()
+            time.sleep(2)
+            nodes = self.dump()
+            seen = self.texts(nodes)
+            node = next((n for n in nodes if n.text == title and n.pkg != APP_ID), None)
+            if node is None:
+                self.sh("cmd statusbar collapse")
+                time.sleep(1)
+                continue
+            y = node.center()[1]
+            # Most of the width, alternating sides: a short swipe only moves the row and lets it spring back.
+            if attempt % 2 == 0:
+                start, end = int(self.width * 0.12), self.width - 5
+            else:
+                start, end = int(self.width * 0.88), 5
+            self.sh(f"input swipe {start} {y} {end} {y} 300")
+            # The row first slides out, and only then Android takes the notification away. Closing
+            # the shade before that would put it back.
+            gone = False
+            for _ in range(8):
+                time.sleep(1)
+                if f"|{tag}|" not in self.active_notifications():
+                    gone = True
+                    break
             self.sh("cmd statusbar collapse")
             time.sleep(1)
             if gone:
                 return
-        raise Failed(f"the notification '{title}' could not be swiped away")
+        raise Failed(f"the notification '{title}' could not be swiped away. In the shade: {seen[:400]}")
 
 
 class ClaudeTest:
@@ -1055,6 +1091,8 @@ class ClaudeTest:
     def __init__(self):
         self.fake = None
         self.ready = False
+        # Set by the notification step once its rule is in the settings. A later step counts on it.
+        self.rule_made = False
 
     def start(self, d):
         self.fake = fake_claude.FakeClaude(CLAUDE_KEY)
@@ -2166,8 +2204,20 @@ def step_claude_wallpaper(d, claude):
     if len(sheets) != 1 or sheets[0].model != fake_claude.FAST:
         raise Failed(f"{len(sheets)} sheets of photos were sent")
 
+    applied_at = d.clock()
     d.tap(panel.apply)
+    # A new wallpaper changes the system colours, and Android then builds every open screen anew.
+    # The panel has to come back as it was, with the whole chat.
     d.wait_panel(lambda p: "Done." in p.conversation, "the note 'Done.' after setting the wallpaper")
+    time.sleep(8)
+    panel = d.wait_panel(lambda p: "Done." in p.conversation, "the panel with the chat a while after the new wallpaper")
+    rebuilds = d.rebuilds_since(applied_at)
+    d.log(f"Android rebuilt the home screen {rebuilds} time(s) after the new wallpaper")
+    for said in (words, "Looking for the photo now", "Here is the green one.", "Done."):
+        if said.lower() not in panel.conversation.lower():
+            raise Failed(f"after the new wallpaper the chat no longer shows '{said}': {panel.conversation[-300:]}")
+    if panel.apply is not None or panel.busy:
+        raise Failed("after the new wallpaper the panel shows a proposal or is busy again")
     home = d.go_home()
     cells = free_cells(home)
     if d.pixels() is None or not cells:
@@ -2365,6 +2415,7 @@ def step_notifications(d, claude):
     d.open_settings()
     if d.setting_value("Rules") != "1":
         raise Failed(f"the settings count {d.setting_value('Rules')} rules instead of 1")
+    claude.rule_made = True
     if d.setting_value("Removed in the last 24 hours") != "1":
         raise Failed(f"the settings count {d.setting_value('Removed in the last 24 hours')} removed notifications instead of 1")
     d.tap(d.settings_find(lambda n: n.text == "Removed in the last 24 hours" and n.pkg == APP_ID, "the row of removed notifications"))
@@ -2413,6 +2464,8 @@ def step_claude_after_update(d, claude):
     d.open_settings()
     if d.setting_value("API key") != "Stored, encrypted on this phone":
         raise Failed(f"after the update the settings say about the key: {d.setting_value('API key')}")
+    if not claude.rule_made:
+        raise Failed("the step that makes the notification rule did not pass, so this one cannot run")
     if d.setting_value("Rules") != "1":
         raise Failed("the notification rule did not survive the update")
 
@@ -2513,6 +2566,7 @@ def main():
     results = []
     for index, (name, run, needs) in enumerate(steps):
         d.log(f"--- {name} (load average {d.load()})")
+        started = d.clock()
         try:
             if needs == ON:
                 d.ensure_on()
@@ -2537,6 +2591,9 @@ def main():
                 d.log("resumed: " + d.resumed() + ", default home: " + d.default_home())
                 for crash in d.own_crashes()[:2]:
                     d.log("crash in the log:\n" + crash)
+                # The pictures and the full log are in the files of the run. These lines are for a reader of the plain output.
+                for line in d.log_since(started, r"PhoneLauncher|Relaunch all activities|AndroidRuntime: |ANR in"):
+                    d.log("device log: " + line)
             except Exception:
                 pass
             if index == 0:

@@ -24,12 +24,11 @@ import io.github.lukas0923xcv.phonelauncher.model.FolderItem
 import io.github.lukas0923xcv.phonelauncher.model.LayoutJson
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Executors
 
 /**
  * Connects the Claude panel on the home screen with the conversation, the network and the
- * [ActionRunner]. Requests run on one background thread; a request that is still running when
- * the panel closes is dropped when it answers.
+ * [ActionRunner]. Requests run on one background thread. The chat itself lives in the
+ * [AssistantSession], so it is still there when Android rebuilds the home screen.
  */
 class AssistantController(
     private val activity: Activity,
@@ -40,29 +39,16 @@ class AssistantController(
     private val onLayoutChanged: () -> Unit,
 ) : AssistantPanel.Host {
 
-    private val assistant = Assistant(activity, app)
+    private val session = app.assistantSession
+    private val assistant = session.assistant
+    private val chat = session.chat
     private val runner = ActionRunner(activity, app, onLayoutChanged)
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = session.worker
     private val main = Handler(Looper.getMainLooper())
 
-    /** Counts requests. An answer for an older number than the current one is thrown away. */
-    private var generation = 0
-    private var pending: List<PlannedAction> = emptyList()
-    private var busy = false
-
-    /** Requests sent while Claude was still working on the one before. They run in order. */
-    private val waiting = ArrayDeque<String>()
-
-    /** The request that runs again by itself once the user has granted access to the photos. */
-    private var lastRequest: String? = null
-    private var repeatAfterPhotoAccess: String? = null
-
-    /** The history entry of the last change applied in this panel, which its Undo button takes back. */
-    private var undoable: Long? = null
-
-    @Volatile
-    private var client: ClaudeClient? = null
-    private var lastUse = 0L
+    private val onAnswer: (Int, Result<Assistant.Turn>) -> Unit = { request, outcome ->
+        if (request == chat.generation) show(outcome)
+    }
 
     val isOpen: Boolean get() = panel.isOpen
 
@@ -70,12 +56,23 @@ class AssistantController(
 
     init {
         panel.host = this
+        // What the panel showed before the home screen was rebuilt.
+        for (line in chat.lines) if (line.fromUser) panel.addUserLine(line.text) else panel.addClaudeLine(line.text)
+        panel.showPreview(chat.pending.map { it.describe(activity) })
+        panel.showUndo(chat.undoShown)
+        panel.setBusy(if (chat.busy) activity.getString(R.string.assistant_thinking) else null)
+        if (chat.reopen) {
+            chat.reopen = false
+            if (isAvailable) panel.open(showKeyboard = false)
+        }
+        // Last: an answer that arrived in between is shown like any other.
+        session.answers.attach(onAnswer)
     }
 
     fun open(showKeyboard: Boolean) {
         if (!isAvailable) return
         // After a pause the next request is a new topic, and an old history only costs tokens.
-        if (!busy && System.currentTimeMillis() - lastUse > FRESH_AFTER_MS) newChat()
+        if (chat.isStale(System.currentTimeMillis(), FRESH_AFTER_MS)) newChat()
         panel.open(showKeyboard)
     }
 
@@ -86,88 +83,104 @@ class AssistantController(
 
     private fun newChat() {
         // An answer still on its way belongs to the old conversation and is dropped.
-        generation++
-        client?.cancel()
-        busy = false
-        pending = emptyList()
-        undoable = null
-        waiting.clear()
-        lastRequest = null
-        repeatAfterPhotoAccess = null
+        chat.clear()
+        session.client?.cancel()
         panel.setBusy(null)
         panel.clearConversation()
+        panel.showPreview(emptyList())
+        panel.showUndo(false)
         worker.execute { assistant.reset() }
     }
 
     override fun onAssistantNewChat() = newChat()
 
-    fun destroy() {
-        generation++
-        client?.cancel()
-        worker.shutdownNow()
+    /**
+     * The home screen goes away. With [rebuilding], Android builds it anew right away and the
+     * panel opens again as it was. The chat and a running request stay in both cases.
+     */
+    fun detach(rebuilding: Boolean) {
+        // Android's question about the photos lies on top of the panel, which has to be there for the answer.
+        chat.reopen = panel.isOpen && (rebuilding || chat.repeatAfterPhotoAccess != null)
+        session.answers.detach(onAnswer)
+    }
+
+    private fun say(text: String) {
+        chat.addLine(false, text)
+        panel.addClaudeLine(text)
+    }
+
+    private fun showUndo(show: Boolean) {
+        chat.undoShown = show
+        panel.showUndo(show)
     }
 
     // Panel callbacks
 
     override fun onAssistantSend(text: String) {
+        chat.addLine(true, text)
         panel.addUserLine(text)
         // What is typed while Claude still works is not lost: it runs right after the answer.
-        if (busy) waiting.addLast(text) else start(text)
+        if (chat.busy) chat.waiting.addLast(text) else start(text)
     }
 
     private fun start(text: String) {
-        if (pending.isNotEmpty()) {
+        if (chat.pending.isNotEmpty()) {
             worker.execute { assistant.note("The user sent the next request without deciding about the proposal. Nothing was changed.") }
         }
         panel.showPreview(emptyList())
-        panel.showUndo(false)
-        pending = emptyList()
-        lastRequest = text
-        repeatAfterPhotoAccess = null
-        busy = true
-        lastUse = System.currentTimeMillis()
+        showUndo(false)
+        chat.pending = emptyList()
+        chat.lastRequest = text
+        chat.repeatAfterPhotoAccess = null
+        chat.busy = true
+        chat.lastUse = System.currentTimeMillis()
         panel.setBusy(activity.getString(R.string.assistant_thinking))
         // Claude reads a copy, so the work below can run off the main thread while the user goes on.
         val copy = LayoutJson.decode(LayoutJson.encode(app.layouts.layout))
-        val request = ++generation
+        val request = ++chat.generation
+        // The work below may outlive this home screen, so it only touches what the whole app shares.
+        val shared = app
+        val held = session
+        val talk = assistant
+        val toMain = main
         worker.execute {
             val outcome: Result<Assistant.Turn> = try {
-                val key = app.apiKey.read() ?: throw NoKeyException()
-                val finder = WallpaperFinder(activity)
+                val key = shared.apiKey.read() ?: throw NoKeyException()
+                val finder = WallpaperFinder(shared)
                 val albums = if (finder.hasAccess()) finder.albums() else emptyList()
-                val snapshot = assistant.snapshot(copy, albums)
-                val current = ClaudeClient(key, ClaudeEndpoint.of(activity))
-                client = current
-                if (request != generation) throw IllegalStateException("dropped")
-                Result.success(assistant.ask(current, text, snapshot))
+                val snapshot = talk.snapshot(copy, albums)
+                val current = ClaudeClient(key, ClaudeEndpoint.of(shared))
+                held.client = current
+                if (request != held.chat.generation) throw IllegalStateException("dropped")
+                Result.success(talk.ask(current, text, snapshot))
             } catch (e: Exception) {
                 Result.failure(e)
             } finally {
-                client = null
+                held.client = null
             }
-            main.post { if (request == generation && !activity.isDestroyed) show(outcome) }
+            toMain.post { held.answers.deliver(request, outcome) }
         }
     }
 
     private fun show(outcome: Result<Assistant.Turn>) {
-        busy = false
-        lastUse = System.currentTimeMillis()
+        chat.busy = false
+        chat.lastUse = System.currentTimeMillis()
         panel.setBusy(null)
         showTurn(outcome)
         // The next request that was typed in the meantime. It replaces a proposal nobody looked at yet.
-        waiting.removeFirstOrNull()?.let { start(it) }
+        chat.waiting.removeFirstOrNull()?.let { start(it) }
     }
 
     private fun showTurn(outcome: Result<Assistant.Turn>) {
         val turn = outcome.getOrElse { e ->
             if (e is NoKeyException) {
-                panel.addClaudeLine(activity.getString(R.string.assistant_no_key))
+                say(activity.getString(R.string.assistant_no_key))
                 return
             }
             Log.w(TAG, "the request to Claude failed", e)
             val text = messageFor(e)
             // An unexpected error shows its own words, so the user can report them.
-            panel.addClaudeLine(
+            say(
                 if (text == R.string.assistant_error_other) activity.getString(text, e.message ?: e.javaClass.simpleName)
                 else activity.getString(text),
             )
@@ -176,8 +189,8 @@ class AssistantController(
         // Opening an app or a settings page happens right away; it changes nothing that needs undoing.
         val (instant, planned) = turn.actions.partition { it.instant }
         val reply = turn.reply.ifBlank { if (turn.actions.isEmpty()) activity.getString(R.string.assistant_nothing) else "" }
-        if (reply.isNotBlank()) panel.addClaudeLine(reply)
-        if (turn.usedStrongModel) panel.addClaudeLine(activity.getString(R.string.assistant_strong_model))
+        if (reply.isNotBlank()) say(reply)
+        if (turn.usedStrongModel) say(activity.getString(R.string.assistant_strong_model))
         // Opening something the user has since walked away from would only surprise them.
         if (instant.isNotEmpty() && panel.isOpen) {
             runner.run(instant)
@@ -186,7 +199,7 @@ class AssistantController(
                 return
             }
         }
-        pending = planned
+        chat.pending = planned
         panel.showPreview(planned.map { it.describe(activity) })
     }
 
@@ -200,40 +213,40 @@ class AssistantController(
     }
 
     override fun onAssistantApply() {
-        val actions = pending
-        pending = emptyList()
+        val actions = chat.pending
+        chat.pending = emptyList()
         panel.showPreview(emptyList())
         if (actions.isEmpty()) return
         val asksForPhotos = actions.any { it === PlannedAction.RequestPhotoAccess }
         if (asksForPhotos) {
             // Android's question opens on top of the home screen, and the search starts over after a yes.
-            repeatAfterPhotoAccess = lastRequest
+            chat.repeatAfterPhotoAccess = chat.lastRequest
             beforeOwnOverlay()
         }
-        undoable = runner.run(actions)
-        lastUse = System.currentTimeMillis()
+        chat.undoable = runner.run(actions)
+        chat.lastUse = System.currentTimeMillis()
         // With only the question about the photos there is nothing done yet to report.
         if (actions.all { it === PlannedAction.RequestPhotoAccess }) return
         worker.execute { assistant.note("The user applied the proposal.") }
-        panel.addClaudeLine(activity.getString(R.string.assistant_applied))
-        panel.showUndo(undoable != null)
+        say(activity.getString(R.string.assistant_applied))
+        showUndo(chat.undoable != null)
     }
 
     override fun onAssistantCancel() {
-        pending = emptyList()
+        chat.pending = emptyList()
         panel.showPreview(emptyList())
         worker.execute { assistant.note("The user cancelled the proposal. Nothing was changed.") }
     }
 
     override fun onAssistantUndo() {
-        if (busy) return
-        val change = app.claude.history().firstOrNull { it.time == undoable }
-        undoable = null
-        panel.showUndo(false)
+        if (chat.busy) return
+        val change = app.claude.history().firstOrNull { it.time == chat.undoable }
+        chat.undoable = null
+        showUndo(false)
         if (change == null) return
         runner.undo(change)
         worker.execute { assistant.note("The user undid the last change.") }
-        panel.addClaudeLine(activity.getString(R.string.assistant_undone))
+        say(activity.getString(R.string.assistant_undone))
     }
 
     override fun onAssistantMic() {
@@ -259,7 +272,7 @@ class AssistantController(
             if (!text.isNullOrBlank()) {
                 if (!panel.isOpen) open(showKeyboard = false)
                 // While Claude still works on the last request, the words wait in the input field.
-                if (busy) panel.setInput(text) else onAssistantSend(text)
+                if (chat.busy) panel.setInput(text) else onAssistantSend(text)
             }
         }
         return true
@@ -269,21 +282,21 @@ class AssistantController(
         if (requestCode != ActionRunner.REQUEST_PHOTOS) return false
         // Android 14 and newer can also hand over single photos, which counts as access here.
         val granted = WallpaperFinder(activity).hasAccess()
-        val repeat = repeatAfterPhotoAccess
-        repeatAfterPhotoAccess = null
-        lastUse = System.currentTimeMillis()
+        val repeat = chat.repeatAfterPhotoAccess
+        chat.repeatAfterPhotoAccess = null
+        chat.lastUse = System.currentTimeMillis()
         if (!granted) {
             worker.execute { assistant.note("The user did not give access to the photos.") }
-            if (panel.isOpen) panel.addClaudeLine(activity.getString(R.string.assistant_photos_denied))
+            if (panel.isOpen) say(activity.getString(R.string.assistant_photos_denied))
             return true
         }
         worker.execute { assistant.note("The user gave access to the photos.") }
         if (!panel.isOpen) return true
-        if (repeat != null && !busy) {
-            panel.addClaudeLine(activity.getString(R.string.assistant_photos_searching))
+        if (repeat != null && !chat.busy) {
+            say(activity.getString(R.string.assistant_photos_searching))
             start(repeat)
         } else {
-            panel.addClaudeLine(activity.getString(R.string.assistant_photos_granted))
+            say(activity.getString(R.string.assistant_photos_granted))
         }
         return true
     }

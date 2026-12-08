@@ -289,7 +289,7 @@ class HomeActivity :
             // An orderly end, for example a rotation right after the start, is not a failed start.
             CrashGuard.onHomeDrawn(this)
             handler.removeCallbacksAndMessages(null)
-            assistant.destroy()
+            assistant.detach(rebuilding = isChangingConfigurations)
             app.claude.listeners.remove(claudeListener)
             try {
                 getSystemService(WallpaperManager::class.java)?.removeOnColorsChangedListener(wallpaperListener)
