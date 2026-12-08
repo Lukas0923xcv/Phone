@@ -10,14 +10,13 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Size
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.text.SimpleDateFormat
-import java.util.Locale
 
 /**
  * Finds a photo for the wallpaper. The phone narrows the gallery down first (date range, album,
@@ -30,8 +29,15 @@ class WallpaperFinder(private val context: Context) {
 
     private class Candidate(val uri: Uri, val takenAt: Long, val album: String, val upright: Boolean)
 
-    fun hasAccess(): Boolean =
+    /** True when the launcher may read photos: all of them, or the ones the user picked for it. */
+    fun hasAccess(): Boolean = hasFullAccess() || hasPartialAccess()
+
+    fun hasFullAccess(): Boolean =
         context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+
+    /** Android 14 and newer let the user hand over single photos instead of the whole gallery. */
+    fun hasPartialAccess(): Boolean = Build.VERSION.SDK_INT >= 34 && !hasFullAccess() &&
+        context.checkSelfPermission(PERMISSION_SELECTED_PHOTOS) == PackageManager.PERMISSION_GRANTED
 
     /** The names of the photo albums, for Claude to choose from. Empty without photo access. */
     fun albums(): List<String> {
@@ -72,64 +78,43 @@ class WallpaperFinder(private val context: Context) {
         val answer = ClaudeClient.textOf(
             client.send(ClaudeClient.Model.FAST, "You pick photos for a phone's wallpaper.", messages),
         )
-        val number = Regex("""\d+""").find(answer)?.value?.toIntOrNull() ?: return null
-        val chosen = candidates.getOrNull(number - 1) ?: return null
+        val chosen = PhotoChoice.parseAnswer(answer, candidates.size)?.let { candidates[it] } ?: return null
         return Found(chosen.uri, chosen.takenAt, chosen.album)
     }
 
     private fun candidates(from: String?, to: String?, album: String?): List<Candidate> {
-        val selection = ArrayList<String>()
-        val args = ArrayList<String>()
-        parseDate(from)?.let {
-            selection += "${MediaStore.Images.Media.DATE_TAKEN} >= ?"
-            args += it.toString()
-        }
-        parseDate(to)?.let {
-            selection += "${MediaStore.Images.Media.DATE_TAKEN} < ?"
-            args += (it + DAY_MS).toString()
-        }
-        if (!album.isNullOrBlank()) {
-            selection += "${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} = ?"
-            args += album
-        }
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.Images.Media.DATE_ADDED,
             MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
             MediaStore.Images.Media.WIDTH,
             MediaStore.Images.Media.HEIGHT,
             MediaStore.Images.Media.ORIENTATION,
         )
-        val upright = ArrayList<Candidate>()
-        val other = ArrayList<Candidate>()
+        val rows = ArrayList<PhotoChoice.Row>()
         try {
+            // Many pictures have no date taken, so the dates are compared here and not in the query.
             context.contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection,
-                selection.joinToString(" AND ").ifEmpty { null }, args.toTypedArray().ifEmpty { null },
-                "${MediaStore.Images.Media.DATE_TAKEN} DESC",
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, null, null,
+                "${MediaStore.Images.Media.DATE_ADDED} DESC",
             )?.use { c ->
-                var seen = 0
-                while (c.moveToNext() && seen < MAX_SCANNED && upright.size < SHEET_SIZE) {
-                    seen++
-                    val id = c.getLong(0)
-                    val width = c.getInt(3)
-                    val height = c.getInt(4)
-                    // Screenshots are upright too, but rarely what someone wants behind their icons.
-                    val bucket = c.getString(2).orEmpty()
-                    if (bucket.contains("screenshot", ignoreCase = true) && album.isNullOrBlank()) continue
-                    val rotated = c.getInt(5) % 180 != 0
-                    val isUpright = if (rotated) width > height else height > width
-                    val candidate = Candidate(
-                        ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id),
-                        c.getLong(1), bucket, isUpright,
+                while (c.moveToNext() && rows.size < MAX_SCANNED) {
+                    rows.add(
+                        PhotoChoice.Row(
+                            c.getLong(0), c.getLong(1), c.getLong(2), c.getLong(3), c.getString(4).orEmpty(),
+                            c.getInt(5), c.getInt(6), c.getInt(7),
+                        ),
                     )
-                    if (isUpright) upright.add(candidate) else if (other.size < SHEET_SIZE) other.add(candidate)
                 }
             }
         } catch (e: Exception) {
             return emptyList()
         }
-        return (upright + other).take(SHEET_SIZE)
+        return PhotoChoice.choose(rows, PhotoChoice.parseDate(from), PhotoChoice.parseDate(to), album, SHEET_SIZE).map {
+            Candidate(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, it.id), it.takenAt, it.album, it.upright)
+        }
     }
 
     /** Up to 20 previews in a grid of five columns, each with its number. Returned as base64 JPEG. */
@@ -170,20 +155,18 @@ class WallpaperFinder(private val context: Context) {
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
-    private fun parseDate(text: String?): Long? {
-        if (text.isNullOrBlank()) return null
-        return try {
-            SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(text.trim())?.time
-        } catch (e: Exception) {
-            null
-        }
-    }
+    companion object {
+        /** Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, which only exists from Android 14 on. */
+        const val PERMISSION_SELECTED_PHOTOS = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
 
-    private companion object {
-        const val SHEET_SIZE = 20
-        const val CELL = 256
-        const val MAX_SCANNED = 600
-        const val MAX_ALBUMS = 30
-        const val DAY_MS = 24 * 60 * 60 * 1000L
+        /** What to ask Android for. Asking for both lets the user choose between all photos and some. */
+        fun permissions(): Array<String> =
+            if (Build.VERSION.SDK_INT >= 34) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, PERMISSION_SELECTED_PHOTOS)
+            else arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+
+        private const val SHEET_SIZE = 20
+        private const val CELL = 256
+        private const val MAX_SCANNED = 5000
+        private const val MAX_ALBUMS = 30
     }
 }

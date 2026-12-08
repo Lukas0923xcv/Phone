@@ -1,6 +1,5 @@
 package io.github.lukas0923xcv.phonelauncher.ai
 
-import android.Manifest
 import android.app.Activity
 import android.app.WallpaperManager
 import android.content.Intent
@@ -73,7 +72,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
                     }
                     is PlannedAction.Wallpaper -> setWallpaper(action)
                     PlannedAction.RequestPhotoAccess ->
-                        activity.requestPermissions(arrayOf(Manifest.permission.READ_MEDIA_IMAGES), REQUEST_PHOTOS)
+                        activity.requestPermissions(WallpaperFinder.permissions(), REQUEST_PHOTOS)
                     is PlannedAction.AddRule -> app.claude.setRules(app.claude.rules() + action.rule)
                     is PlannedAction.DeleteRule -> app.claude.setRules(app.claude.rules().filter { it.id != action.rule.id })
                     is PlannedAction.SetFocus -> app.claude.setFocusTimes(

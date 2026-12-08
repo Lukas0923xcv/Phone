@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -16,6 +17,7 @@ import java.lang.ref.WeakReference
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Cleans up notifications by the user's rules. Android starts this service once the user has
@@ -34,12 +36,20 @@ class CleanupService : NotificationListenerService() {
      */
     private val local = Executors.newSingleThreadExecutor()
 
+    private val signal = LearnSignal()
+
     override fun onListenerConnected() {
         current = WeakReference(this)
     }
 
     override fun onListenerDisconnected() {
         if (current?.get() === this) current = null
+        // Android cut the connection, for example after an update of the app. Ask for it back.
+        try {
+            requestRebind(ComponentName(this, CleanupService::class.java))
+        } catch (e: Exception) {
+            Log.w(TAG, "cannot ask for the notification connection again", e)
+        }
     }
 
     override fun onDestroy() {
@@ -50,6 +60,7 @@ class CleanupService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (sbn.packageName != packageName && sbn.isClearable) seen.incrementAndGet()
         if (!launcherApp.prefs.cleanupEnabled) return
         try {
             local.execute { handle(sbn) }
@@ -63,19 +74,20 @@ class CleanupService : NotificationListenerService() {
      * means wanted. Clearing all at once says nothing about a single one and is not used.
      */
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap?, reason: Int) {
+        if (sbn.packageName == packageName || !sbn.isClearable) return
+        val isSummary = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+        val now = SystemClock.elapsedRealtime()
+        // Reading the notification costs little, and whether it is a message decides what its going means.
+        val personal = isMessage(sbn.notification)
+        val lesson = signal.lessonFor(reason, isSummary, sbn.groupKey, now, personal) ?: return
+        if (lesson == LearnSignal.Lesson.UNWANTED) swiped.incrementAndGet() else opened.incrementAndGet()
         val app = launcherApp
         if (!app.prefs.cleanupEnabled || !app.prefs.localFilter) return
-        val unwanted = when (reason) {
-            REASON_CANCEL -> true
-            REASON_CLICK -> false
-            else -> return
-        }
-        if (sbn.packageName == packageName || !sbn.isClearable) return
-        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         try {
             local.execute {
                 val facts = factsOf(this, sbn)
-                if (!NotificationJudge.isProtected(facts)) app.localFilter.learn(facts, unwanted)
+                val unwanted = lesson == LearnSignal.Lesson.UNWANTED
+                if (NotificationJudge.teaches(facts, unwanted)) app.localFilter.learn(facts, unwanted)
             }
         } catch (e: Exception) {
             // The service is shutting down.
@@ -103,6 +115,8 @@ class CleanupService : NotificationListenerService() {
         when (NotificationJudge.judge(facts, app.claude.rules())) {
             Verdict.REMOVE -> remove(sbn, facts, "rule")
             Verdict.UNDECIDED -> when {
+                // A message from a person is never removed on a guess, and never shown to Claude.
+                NotificationJudge.isPersonal(facts) -> {}
                 app.prefs.localFilter && app.localFilter.isReady() &&
                     app.localFilter.unwantedChance(facts) >= LocalFilter.THRESHOLD -> remove(sbn, facts, "filter")
                 app.prefs.askClaudeAboutUnknown && withinBudget() -> askClaude(sbn, facts)
@@ -162,6 +176,7 @@ class CleanupService : NotificationListenerService() {
 
     companion object {
         private const val TAG = "PhoneLauncher"
+        private const val MESSAGING_TEMPLATE = "android.app.Notification\$MessagingStyle"
 
         /** At most this many notifications go to Claude per hour, which bounds the cost. */
         private const val MAX_ASKED_PER_HOUR = 40
@@ -174,6 +189,24 @@ class CleanupService : NotificationListenerService() {
         val intents = ConcurrentHashMap<String, PendingIntent>()
 
         val isConnected: Boolean get() = current?.get() != null
+
+        /** Counted since the app started, for the status line in the settings. */
+        val seen = AtomicInteger()
+        val swiped = AtomicInteger()
+        val opened = AtomicInteger()
+
+        /**
+         * Asks Android to connect the service when notification access is granted but the service is
+         * not running, which can happen after an update of the app.
+         */
+        fun ensureConnected(context: Context) {
+            if (isConnected || !hasAccess(context)) return
+            try {
+                requestRebind(ComponentName(context, CleanupService::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "cannot ask for the notification connection", e)
+            }
+        }
 
         /** The notifications showing right now, or null without notification access. */
         fun activeFacts(): List<NotificationFacts>? {
@@ -242,7 +275,19 @@ class CleanupService : NotificationListenerService() {
             } catch (e: Exception) {
                 sbn.packageName
             }
-            return NotificationFacts(sbn.packageName, label, title, text)
+            return NotificationFacts(
+                sbn.packageName, label, title, text, sbn.notification.category, hasMessages(sbn.notification),
+            )
         }
+
+        private fun hasMessages(notification: Notification): Boolean {
+            val extras = notification.extras
+            return extras.getString(Notification.EXTRA_TEMPLATE) == MESSAGING_TEMPLATE ||
+                extras.containsKey(Notification.EXTRA_MESSAGES)
+        }
+
+        /** A message from a person, by what the app says about its notification. */
+        private fun isMessage(notification: Notification): Boolean =
+            hasMessages(notification) || notification.category == Notification.CATEGORY_MESSAGE
     }
 }

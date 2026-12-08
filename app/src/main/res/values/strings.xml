@@ -147,8 +147,8 @@
     <string name="assistant_undone">Taken back.</string>
     <string name="assistant_no_key">No API key is stored. Add one in the launcher settings under Claude.</string>
     <string name="assistant_no_voice">This phone has no speech input installed</string>
-    <string name="assistant_photos_granted">Photo access granted. Ask again for the wallpaper.</string>
-    <string name="assistant_photos_denied">Without photo access Claude cannot look for a wallpaper.</string>
+    <string name="assistant_photos_granted">Photo access granted.</string>
+    <string name="assistant_photos_denied">Without access to the photos Claude cannot look for a wallpaper. You can allow it in the Android settings under Apps, Phone Launcher, Permissions.</string>
     <string name="assistant_error_connection">No connection to Claude. Check the internet connection.</string>
     <string name="assistant_error_key">The API key was refused. Check it in the launcher settings.</string>
     <string name="assistant_error_credit">The Anthropic account has no credit left.</string>
@@ -233,9 +233,12 @@
     <string name="icon_color_invalid">That is not a colour in the form #RRGGBB</string>
     <string name="settings_api_key_failed">The key could not be stored on this phone</string>
     <string name="settings_local_filter">Learn on the phone what I do not care about</string>
-    <string name="settings_local_filter_note">Learns from notifications you swipe away and ones you open. Nothing leaves the phone.</string>
-    <string name="settings_local_filter_learning">Learned from %1$d notifications. It starts removing once it has seen at least 10 swiped away and 10 opened. Tap to start over.</string>
+    <string name="settings_local_filter_note">Learns from notifications you swipe away, ones you open and chat messages you read. Nothing leaves the phone.</string>
+    <string name="settings_local_filter_learning">Learned from %1$d notifications. It starts removing once it has seen at least 10 swiped away and 10 opened or read. Clearing all at once does not count, and neither does swiping away a chat message, a call or a reminder: those are never removed on a guess. Tap to start over.</string>
     <string name="settings_local_filter_ready">Learned from %1$d notifications and removes what looks unwanted. Open a wrongly removed one in the list below to teach it. Tap to start over.</string>
     <string name="settings_local_filter_forget">Forget everything the filter learned?</string>
     <string name="cleaned_by_filter">by the filter on the phone</string>
+    <string name="assistant_photos_searching">Photo access granted. Looking for the photo now.</string>
+    <string name="settings_cleanup_not_connected">Notification access is granted, but Android has not started the cleanup yet. Tap here, then switch the access for Phone Launcher off and on again.</string>
+    <string name="settings_cleanup_connected">Running. Since the launcher started: %1$d notifications seen, %2$d swiped away, %3$d opened or read.</string>
 </resources>

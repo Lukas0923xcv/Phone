@@ -2,5 +2,6 @@ android.permission.EXPAND_STATUS_BAR
 android.permission.INTERNET
 android.permission.QUERY_ALL_PACKAGES
 android.permission.READ_MEDIA_IMAGES
+android.permission.READ_MEDIA_VISUAL_USER_SELECTED
 android.permission.SET_WALLPAPER
 com.android.alarm.permission.SET_ALARM

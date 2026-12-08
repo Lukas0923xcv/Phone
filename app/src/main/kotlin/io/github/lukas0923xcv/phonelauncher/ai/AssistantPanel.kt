@@ -1,5 +1,7 @@
 package io.github.lukas0923xcv.phonelauncher.ai
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -63,6 +65,9 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
     /** The height between the status bar and the keyboard or navigation bar, from the last insets. */
     private var availableHeight = 0
 
+    /** True while [keepInputReady] itself moves the focus. */
+    private var refocusing = false
+
     init {
         visibility = View.GONE
         setBackgroundColor(0x66000000)
@@ -100,7 +105,12 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
 
         conversation.setTextColor(onSurface)
         conversation.textSize = 15f
-        conversation.setTextIsSelectable(true)
+        // Not selectable: selectable text takes the focus from the input field, and the keyboard then
+        // types into a field that no longer gets its delete key. A long press copies everything instead.
+        conversation.setOnLongClickListener {
+            copyConversation()
+            true
+        }
         scroll.addView(conversation, MATCH_PARENT, WRAP_CONTENT)
         scroll.isVerticalScrollBarEnabled = true
         // Text that scrolls under the title fades out instead of showing half a line.
@@ -155,12 +165,22 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
         input.imeOptions = EditorInfo.IME_ACTION_SEND
         input.maxLines = 4
         input.setOnEditorActionListener { _, actionId, event ->
-            if (actionId == EditorInfo.IME_ACTION_SEND || event?.keyCode == KeyEvent.KEYCODE_ENTER) {
-                send()
-                true
-            } else {
-                false
+            when {
+                actionId == EditorInfo.IME_ACTION_SEND -> {
+                    send()
+                    true
+                }
+                // A hardware Enter key reports both the press and the release. One send is enough.
+                event?.keyCode == KeyEvent.KEYCODE_ENTER -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) send()
+                    true
+                }
+                else -> false
             }
+        }
+        input.setOnFocusChangeListener { _, hasFocus ->
+            // The field is the only place to type in the panel. Whatever took the focus, it comes back.
+            if (!hasFocus && isOpen && !refocusing) post { keepInputReady() }
         }
         row.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         val mic = ImageButton(context).apply {
@@ -184,9 +204,63 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
 
     private fun send() {
         val text = input.text.toString().trim()
-        if (text.isEmpty() || busyRow.visibility == View.VISIBLE) return
-        input.setText("")
+        if (text.isEmpty()) return
+        // Emptying the text in place keeps the keyboard attached. Setting a new text restarts its input.
+        input.text.clear()
         host?.onAssistantSend(text)
+        keepInputReady()
+    }
+
+    /**
+     * Makes sure the input field has the focus and the keyboard talks to it. Without the focus the
+     * keyboard can still put letters into the field, but its delete key goes nowhere.
+     */
+    private fun keepInputReady() {
+        if (!isOpen || !isAttachedToWindow || refocusing) return
+        if (!input.isFocused) {
+            val focused = rootView.findFocus()
+            // Something outside the panel that took the focus on purpose keeps it.
+            if (focused != null && !isInside(focused)) return
+            input.requestFocus()
+            return
+        }
+        val keyboard = context.getSystemService(InputMethodManager::class.java) ?: return
+        if (hasWindowFocus() && !keyboard.isActive(input)) {
+            // Focused, yet the keyboard is attached to nothing. Taking the focus anew attaches it,
+            // which is what a tap on the field does.
+            refocusing = true
+            input.clearFocus()
+            input.requestFocus()
+            refocusing = false
+        }
+    }
+
+    private fun isInside(view: View): Boolean {
+        var current: View? = view
+        while (current != null) {
+            if (current === this) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    /**
+     * A key press that found no focused view while the panel is open belongs to the input field.
+     * Returns true when the field took it.
+     */
+    fun rescueKey(event: KeyEvent): Boolean {
+        if (!isOpen || input.isFocused || event.isSystem) return false
+        val focused = rootView.findFocus()
+        if (focused != null && !isInside(focused)) return false
+        input.requestFocus()
+        return input.dispatchKeyEvent(event)
+    }
+
+    private fun copyConversation() {
+        if (transcript.isEmpty()) return
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.assistant_title), transcript.toString()))
+        // Android 13 and newer show their own note when something lands in the clipboard.
     }
 
     fun applyInsets(bars: Rect, keyboard: Int) {
@@ -245,6 +319,7 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
         // fullScroll would move the focus out of the input field and close the keyboard.
         scroll.post { scroll.scrollTo(0, conversation.height) }
         applyInsetsLater()
+        keepInputReady()
     }
 
     private fun applyInsetsLater() {
@@ -262,12 +337,17 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
     fun setBusy(text: String?) {
         busyRow.visibility = if (text == null) View.GONE else View.VISIBLE
         busyText.text = text
+        keepInputReady()
     }
 
     fun setInput(text: String) {
-        input.setText(text)
-        input.setSelection(text.length)
+        input.text.replace(0, input.text.length, text)
+        input.setSelection(input.text.length)
+        keepInputReady()
     }
+
+    /** What is in the input field, for tests and for words that wait there. */
+    val inputText: String get() = input.text.toString()
 
     fun showPreview(lines: List<String>) {
         previewLines.removeAllViews()

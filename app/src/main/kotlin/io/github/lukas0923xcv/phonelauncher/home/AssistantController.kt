@@ -49,6 +49,13 @@ class AssistantController(
     private var pending: List<PlannedAction> = emptyList()
     private var busy = false
 
+    /** Requests sent while Claude was still working on the one before. They run in order. */
+    private val waiting = ArrayDeque<String>()
+
+    /** The request that runs again by itself once the user has granted access to the photos. */
+    private var lastRequest: String? = null
+    private var repeatAfterPhotoAccess: String? = null
+
     /** The history entry of the last change applied in this panel, which its Undo button takes back. */
     private var undoable: Long? = null
 
@@ -83,6 +90,9 @@ class AssistantController(
         busy = false
         pending = emptyList()
         undoable = null
+        waiting.clear()
+        lastRequest = null
+        repeatAfterPhotoAccess = null
         panel.setBusy(null)
         panel.clearConversation()
         worker.execute { assistant.reset() }
@@ -99,11 +109,20 @@ class AssistantController(
     // Panel callbacks
 
     override fun onAssistantSend(text: String) {
-        if (busy) return
         panel.addUserLine(text)
+        // What is typed while Claude still works is not lost: it runs right after the answer.
+        if (busy) waiting.addLast(text) else start(text)
+    }
+
+    private fun start(text: String) {
+        if (pending.isNotEmpty()) {
+            worker.execute { assistant.note("The user sent the next request without deciding about the proposal. Nothing was changed.") }
+        }
         panel.showPreview(emptyList())
         panel.showUndo(false)
         pending = emptyList()
+        lastRequest = text
+        repeatAfterPhotoAccess = null
         busy = true
         lastUse = System.currentTimeMillis()
         panel.setBusy(activity.getString(R.string.assistant_thinking))
@@ -133,6 +152,12 @@ class AssistantController(
         busy = false
         lastUse = System.currentTimeMillis()
         panel.setBusy(null)
+        showTurn(outcome)
+        // The next request that was typed in the meantime. It replaces a proposal nobody looked at yet.
+        waiting.removeFirstOrNull()?.let { start(it) }
+    }
+
+    private fun showTurn(outcome: Result<Assistant.Turn>) {
         val turn = outcome.getOrElse { e ->
             if (e is NoKeyException) {
                 panel.addClaudeLine(activity.getString(R.string.assistant_no_key))
@@ -178,8 +203,16 @@ class AssistantController(
         pending = emptyList()
         panel.showPreview(emptyList())
         if (actions.isEmpty()) return
+        val asksForPhotos = actions.any { it === PlannedAction.RequestPhotoAccess }
+        if (asksForPhotos) {
+            // Android's question opens on top of the home screen, and the search starts over after a yes.
+            repeatAfterPhotoAccess = lastRequest
+            beforeOwnOverlay()
+        }
         undoable = runner.run(actions)
         lastUse = System.currentTimeMillis()
+        // With only the question about the photos there is nothing done yet to report.
+        if (actions.all { it === PlannedAction.RequestPhotoAccess }) return
         worker.execute { assistant.note("The user applied the proposal.") }
         panel.addClaudeLine(activity.getString(R.string.assistant_applied))
         panel.showUndo(undoable != null)
@@ -231,12 +264,25 @@ class AssistantController(
         return true
     }
 
-    fun onPermissionResult(requestCode: Int, granted: Boolean): Boolean {
+    fun onPermissionResult(requestCode: Int): Boolean {
         if (requestCode != ActionRunner.REQUEST_PHOTOS) return false
-        if (panel.isOpen) {
-            panel.addClaudeLine(
-                activity.getString(if (granted) R.string.assistant_photos_granted else R.string.assistant_photos_denied),
-            )
+        // Android 14 and newer can also hand over single photos, which counts as access here.
+        val granted = WallpaperFinder(activity).hasAccess()
+        val repeat = repeatAfterPhotoAccess
+        repeatAfterPhotoAccess = null
+        lastUse = System.currentTimeMillis()
+        if (!granted) {
+            worker.execute { assistant.note("The user did not give access to the photos.") }
+            if (panel.isOpen) panel.addClaudeLine(activity.getString(R.string.assistant_photos_denied))
+            return true
+        }
+        worker.execute { assistant.note("The user gave access to the photos.") }
+        if (!panel.isOpen) return true
+        if (repeat != null && !busy) {
+            panel.addClaudeLine(activity.getString(R.string.assistant_photos_searching))
+            start(repeat)
+        } else {
+            panel.addClaudeLine(activity.getString(R.string.assistant_photos_granted))
         }
         return true
     }

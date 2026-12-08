@@ -103,7 +103,7 @@ Everything in this section is off until you switch it on, and nothing is sent an
 
 ### What the bar does
 
-The conversation stays when you close the panel and starts fresh after ten minutes without use or with New chat. Claude answers in the language you write in. Requests go to Claude Haiku 5.5. When Haiku judges a request too large, for example a complete reordering of all pages, it hands it to Claude Opus 5.5, and the panel says so. Every request carries a description of the home screen and the list of installed apps, so its size grows with the number of apps. The usage page of the Anthropic Console shows what the requests cost.
+The conversation stays when you close the panel and starts fresh after ten minutes without use or with New chat. A request you send while Claude is still answering waits and goes out after the answer. A long press on the conversation copies it. Claude answers in the language you write in. Requests go to Claude Haiku 5.5. When Haiku judges a request too large, for example a complete reordering of all pages, it hands it to Claude Opus 5.5, and the panel says so. Every request carries a description of the home screen and the list of installed apps, so its size grows with the number of apps. The usage page of the Anthropic Console shows what the requests cost.
 
 Claude can rearrange the home screen (pages, dock, folders, removing icons), open apps and settings pages, set timers and alarms, change the launcher settings, hide apps from the app list, find a wallpaper in your photos, and make notification rules and focus times. Every change first appears as a preview with Apply and Cancel. Opening an app or a settings page happens at once, since it changes nothing.
 
@@ -111,7 +111,7 @@ Each applied change is recorded with the arrangement and settings from before it
 
 Widgets keep their place in any rearrangement. An icon the request does not mention keeps a place too; only icons Claude lists for removal leave the home screen. Claude cannot uninstall apps, delete files or send messages: the app contains no function for any of it.
 
-For a wallpaper, the launcher narrows your photos down on the phone (by date, album and upright format), puts up to 20 of them as small numbered previews on one picture and sends that one picture to Haiku, which picks a number. The chosen photo itself stays on the phone. This needs access to photos, which Android asks for the first time.
+For a wallpaper, the launcher narrows your photos down on the phone (by date, album and upright format), puts up to 20 of them as small numbered previews on one picture and sends that one picture to Haiku, which picks a number. The chosen photo itself stays on the phone. This needs access to photos. Android asks for it after the first Apply, and the search then starts by itself. If you allow only selected photos (Android 14 and newer), Claude chooses among those. Photos without a date taken, such as pictures saved from a chat, are found by the date they were saved.
 
 "Put new apps into a fitting folder" sends the name of each newly installed app and the names of your folders to Haiku and places the app in the folder it picks, or on the first free spot.
 
@@ -122,11 +122,13 @@ For a wallpaper, the launcher narrows your photos down on the phone (by date, al
 
 Rules are made by telling Claude in the bar, for example "remove all Temu offers" or "always keep messages from my mother". Keep rules win over remove rules. The rules are checked on the phone and cost nothing.
 
-"Learn on the phone what I do not care about" (on by default with the cleanup) is a small word-counting filter that runs only on the phone. It learns from the notifications you swipe away and the ones you open, and once it has seen at least 10 of each it removes new ones it is at least 92 % sure you would swipe away. Opening a wrongly removed one in the 24-hour list teaches it. No notification text leaves the phone this way.
+"Learn on the phone what I do not care about" (on by default with the cleanup) is a small word-counting filter that runs only on the phone. It learns from the notifications you swipe away and the ones you open, and once it has seen at least 10 of each it removes new ones it is at least 92 % sure you would swipe away. A bundle swiped away as a whole counts for each notification in it. A chat message its app takes back, because you read it, counts as opened. Clear all teaches nothing. Opening a wrongly removed one in the 24-hour list teaches it. No notification text leaves the phone this way.
+
+Under the switch, the settings show whether Android has connected the cleanup and how many notifications it has seen, and how many of them were swiped away and opened, since the launcher started. If it says the cleanup is not connected although access is granted, switch the access for Phone Launcher off and on again in Android's settings.
 
 With "Ask Claude about notifications no rule covers", a notification that matches no rule goes to Haiku with its app, title and text, and Haiku decides between remove and keep, keeping it when in doubt. At most 40 notifications an hour are sent, which bounds the cost.
 
-Never removed, whatever a rule or Claude says: notifications that cannot be swiped away (calls, music, navigation, downloads), notifications with a login code, and notifications from banking and payment apps. Removed notifications stay listed for 24 hours under "Removed in the last 24 hours"; tapping one opens it.
+Never removed, whatever a rule or Claude says: notifications that cannot be swiped away (calls, music, navigation, downloads), notifications with a login code, and notifications from banking and payment apps. Chat messages, calls, alarms, reminders and calendar events are removed only by a rule of yours, never by the filter or by Claude, and their text is not sent to Claude. Removed notifications stay listed for 24 hours under "Removed in the last 24 hours"; tapping one opens it.
 
 A focus time hides chosen apps on the home screen and in the app list during set hours, and holds back their notifications until it ends.
 
@@ -140,6 +142,7 @@ Phone Launcher asks for these permissions:
 | `EXPAND_STATUS_BAR` | Opening the notifications on a swipe down |
 | `INTERNET` | Claude, only when switched on |
 | `READ_MEDIA_IMAGES` | Finding a wallpaper in your photos, asked for on first use |
+| `READ_MEDIA_VISUAL_USER_SELECTED` | The same, when you allow only selected photos (Android 14 and newer) |
 | `SET_WALLPAPER` | Setting the wallpaper Claude found |
 | `SET_ALARM` | Timers and alarms through the clock app |
 
@@ -204,7 +207,9 @@ For a local build, install JDK 17 and the Android SDK with platform 36 and run `
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 83 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, and focus times.
+`./gradlew testDebugUnitTest` runs 323 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times.
+
+The chat with Claude is tested against a stand-in (`FakeClaude`) that answers from a script and refuses a request the real API would refuse: reasoning from an earlier answer sent back under a different model, tool list or history. The HTTP client is tested against a small server on the same machine, with the status codes and bodies the API sends for a wrong key, missing credit, overload and a cut-off answer. No test talks to the real API, so none needs a key.
 
 `ci/smoke_test.py` drives an Android emulator through `adb` and uses the app with taps, drags and the home button. It has 18 steps.
 

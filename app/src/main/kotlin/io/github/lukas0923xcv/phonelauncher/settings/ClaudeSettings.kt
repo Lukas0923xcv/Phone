@@ -74,7 +74,16 @@ class ClaudeSettings(private val screen: SettingsActivity) {
         }
         column.addView(cleanupSwitch)
         cleanupStatus = screen.note(R.string.settings_cleanup_no_access).apply {
-            setOnClickListener { showAccessSetup() }
+            setOnClickListener {
+                if (!CleanupService.hasAccess(screen)) {
+                    showAccessSetup()
+                } else if (!CleanupService.isConnected) {
+                    CleanupService.ensureConnected(screen)
+                    screen.open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                } else {
+                    refresh()
+                }
+            }
         }
         column.addView(cleanupStatus)
         filterSwitch = screen.switchRow(R.string.settings_local_filter, prefs.localFilter) { on ->
@@ -109,8 +118,18 @@ class ClaudeSettings(private val screen: SettingsActivity) {
             learned,
         )
         historyValue.text = count(app.claude.history().size)
-        cleanupStatus.visibility =
-            if (prefs.cleanupEnabled && !CleanupService.hasAccess(screen)) View.VISIBLE else View.GONE
+        cleanupStatus.visibility = if (prefs.cleanupEnabled) View.VISIBLE else View.GONE
+        if (prefs.cleanupEnabled) {
+            CleanupService.ensureConnected(screen)
+            cleanupStatus.text = when {
+                !CleanupService.hasAccess(screen) -> screen.getString(R.string.settings_cleanup_no_access)
+                !CleanupService.isConnected -> screen.getString(R.string.settings_cleanup_not_connected)
+                else -> screen.getString(
+                    R.string.settings_cleanup_connected,
+                    CleanupService.seen.get(), CleanupService.swiped.get(), CleanupService.opened.get(),
+                )
+            }
+        }
         rulesValue.text = count(app.claude.rules().size)
         cleanedValue.text = count(app.claude.cleaned().size)
         focusValue.text = count(app.claude.focusTimes().size)

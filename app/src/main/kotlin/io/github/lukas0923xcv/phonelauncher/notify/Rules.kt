@@ -9,6 +9,10 @@ class NotificationFacts(
     val appLabel: String,
     val title: String,
     val text: String,
+    /** What the app says the notification is, in Android's words: "msg", "promo", "email" and so on. */
+    val category: String? = null,
+    /** True for a chat notification with senders and messages. */
+    val messaging: Boolean = false,
 )
 
 /**
@@ -89,6 +93,30 @@ object NotificationJudge {
         "viseca", "cornercard", "mastercard", "visa", "amex", "zak", "radicant", "bancomat", "acrevis", "wir",
     )
 
+    /**
+     * What the apps mark as coming from a person or as something to act on in time. The cleanup
+     * never removes these by guessing, neither with the filter on the phone nor by asking Claude,
+     * and their text is never sent to Claude. A rule of the user still applies to them.
+     */
+    private val PERSONAL_CATEGORIES = setOf(
+        "msg", "call", "missed_call", "voicemail", "alarm", "reminder", "event", "navigation", "transport",
+        "stopwatch", "workout", "location_sharing", "car_emergency", "car_warning", "sys", "err",
+    )
+
+    fun isPersonal(facts: NotificationFacts): Boolean =
+        facts.messaging || facts.category?.lowercase() in PERSONAL_CATEGORIES
+
+    /**
+     * Whether the filter on the phone learns from a swipe ([unwanted]) or a tap on this notification.
+     * Login codes and banking teach nothing. A chat message that was swiped away was most likely
+     * read, not unwanted, so for those only opening counts.
+     */
+    fun teaches(facts: NotificationFacts, unwanted: Boolean): Boolean {
+        if (isProtected(facts)) return false
+        if (unwanted && isPersonal(facts)) return false
+        return true
+    }
+
     /** Login codes and banking are never removed, whatever a rule says. */
     fun isProtected(facts: NotificationFacts): Boolean = isCode(facts) || isBanking(facts)
 
@@ -99,8 +127,10 @@ object NotificationJudge {
     }
 
     fun isBanking(facts: NotificationFacts): Boolean {
-        val parts = facts.packageName.lowercase().split('.', '_')
-        if (parts.any { it in BANK_PARTS }) return true
+        // Whole segments first ("credit_suisse"), then their parts ("my_bank").
+        val segments = facts.packageName.lowercase().split('.')
+        if (segments.any { it in BANK_PARTS }) return true
+        if (segments.any { segment -> segment.split('_').any { it in BANK_PARTS } }) return true
         val label = facts.appLabel.lowercase()
         return label.contains("bank") || label.contains("twint") || label.contains("postfinance")
     }

@@ -11,7 +11,7 @@ import java.net.URL
  * A minimal client for the Claude Messages API over plain HTTPS. The launcher has no third-party
  * libraries, so there is no SDK here. Every call blocks: run it off the main thread.
  */
-class ClaudeClient(private val apiKey: String) {
+class ClaudeClient(private val apiKey: String, private val endpoint: String = ENDPOINT) {
 
     @Volatile
     private var active: HttpURLConnection? = null
@@ -34,7 +34,7 @@ class ClaudeClient(private val apiKey: String) {
     }
 
     /** A failure the user can do something about, with a reason the panel can show. */
-    class ClaudeException(val reason: Reason, message: String) : IOException(message)
+    class ClaudeException(val reason: Reason, message: String, val status: Int = 0) : IOException(message)
 
     enum class Reason { NO_CONNECTION, KEY_REJECTED, NO_CREDIT, BUSY, DECLINED, OTHER }
 
@@ -59,7 +59,7 @@ class ClaudeClient(private val apiKey: String) {
         }
 
         val connection = try {
-            (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+            (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15_000
                 readTimeout = if (model == Model.STRONG) 300_000 else 120_000
@@ -69,7 +69,8 @@ class ClaudeClient(private val apiKey: String) {
                 setRequestProperty("anthropic-version", API_VERSION)
                 if (beta != null) setRequestProperty("anthropic-beta", beta)
             }
-        } catch (e: IOException) {
+        } catch (e: Exception) {
+            // Besides a missing network this is an address that is no address, which only a test can cause.
             throw ClaudeException(Reason.NO_CONNECTION, e.message ?: "no connection")
         }
         active = connection
@@ -80,7 +81,12 @@ class ClaudeClient(private val apiKey: String) {
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
             if (code !in 200..299) throw errorFor(code, text)
-            val response = JSONObject(text)
+            val response = try {
+                JSONObject(text)
+            } catch (e: Exception) {
+                // A network login page or a proxy answered instead of the API.
+                throw ClaudeException(Reason.OTHER, "the answer was not from Claude", code)
+            }
             if (response.optString("stop_reason") == "refusal") {
                 throw ClaudeException(Reason.DECLINED, "Claude declined the request")
             }
@@ -109,7 +115,7 @@ class ClaudeClient(private val apiKey: String) {
             code == 429 || code == 529 || code >= 500 -> Reason.BUSY
             else -> Reason.OTHER
         }
-        return ClaudeException(reason, message)
+        return ClaudeException(reason, message, code)
     }
 
     companion object {

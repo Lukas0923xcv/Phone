@@ -144,8 +144,8 @@
     <string name="assistant_undone">Zurückgenommen.</string>
     <string name="assistant_no_key">Es ist kein API-Schlüssel gespeichert. Füge einen in den Launcher-Einstellungen unter Claude hinzu.</string>
     <string name="assistant_no_voice">Auf diesem Telefon ist keine Spracheingabe installiert</string>
-    <string name="assistant_photos_granted">Zugriff auf Fotos erteilt. Frag nochmals nach dem Hintergrund.</string>
-    <string name="assistant_photos_denied">Ohne Zugriff auf Fotos kann Claude keinen Hintergrund suchen.</string>
+    <string name="assistant_photos_granted">Zugriff auf Fotos erteilt.</string>
+    <string name="assistant_photos_denied">Ohne Zugriff auf die Fotos kann Claude keinen Hintergrund suchen. Du kannst ihn in den Android-Einstellungen unter Apps, Phone Launcher, Berechtigungen erlauben.</string>
     <string name="assistant_error_connection">Keine Verbindung zu Claude. Prüfe die Internetverbindung.</string>
     <string name="assistant_error_key">Der API-Schlüssel wurde abgelehnt. Prüfe ihn in den Launcher-Einstellungen.</string>
     <string name="assistant_error_credit">Das Anthropic-Konto hat kein Guthaben mehr.</string>
@@ -228,9 +228,12 @@
     <string name="icon_color_invalid">Das ist keine Farbe in der Form #RRGGBB</string>
     <string name="settings_api_key_failed">Der Schlüssel konnte auf diesem Telefon nicht gespeichert werden</string>
     <string name="settings_local_filter">Auf dem Telefon lernen, was mich nicht interessiert</string>
-    <string name="settings_local_filter_note">Lernt aus Benachrichtigungen, die du wegwischst, und solchen, die du öffnest. Nichts verlässt das Telefon.</string>
-    <string name="settings_local_filter_learning">Aus %1$d Benachrichtigungen gelernt. Es entfernt erst etwas, wenn es mindestens 10 weggewischte und 10 geöffnete gesehen hat. Tippen, um neu zu beginnen.</string>
+    <string name="settings_local_filter_note">Lernt aus Benachrichtigungen, die du wegwischst oder öffnest, und aus Chatnachrichten, die du liest. Nichts verlässt das Telefon.</string>
+    <string name="settings_local_filter_learning">Aus %1$d Benachrichtigungen gelernt. Es entfernt erst etwas, wenn es mindestens 10 weggewischte und 10 geöffnete oder gelesene gesehen hat. «Alle löschen» zählt nicht, ebenso wenig eine weggewischte Chatnachricht, ein Anruf oder eine Erinnerung: Solche werden nie auf Verdacht entfernt. Tippen, um neu zu beginnen.</string>
     <string name="settings_local_filter_ready">Aus %1$d Benachrichtigungen gelernt, entfernt, was unerwünscht aussieht. Öffne eine fälschlich entfernte in der Liste unten, damit es dazulernt. Tippen, um neu zu beginnen.</string>
     <string name="settings_local_filter_forget">Alles vergessen, was der Filter gelernt hat?</string>
     <string name="cleaned_by_filter">durch den Filter auf dem Telefon</string>
+    <string name="assistant_photos_searching">Zugriff auf Fotos erteilt. Ich suche jetzt das Foto.</string>
+    <string name="settings_cleanup_not_connected">Der Zugriff auf Benachrichtigungen ist erteilt, aber Android hat das Aufräumen noch nicht gestartet. Tippe hier und schalte den Zugriff für Phone Launcher aus und wieder ein.</string>
+    <string name="settings_cleanup_connected">Läuft. Seit dem Start des Launchers: %1$d Benachrichtigungen gesehen, %2$d weggewischt, %3$d geöffnet oder gelesen.</string>
 </resources>

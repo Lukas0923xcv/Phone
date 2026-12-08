@@ -25,6 +25,7 @@ import android.os.Process
 import android.provider.MediaStore
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -218,6 +219,7 @@ class HomeActivity :
             leaveToOtherHome()
             return
         }
+        if (app.prefs.cleanupEnabled) CleanupService.ensureConnected(this)
         widgets.start()
         // The app switcher can make this screen visible without resuming it. Only onResume shows the icons.
         dragLayer.animate().cancel()
@@ -334,7 +336,16 @@ class HomeActivity :
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (!ready) return
-        assistant.onPermissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        assistant.onPermissionResult(requestCode)
+    }
+
+    /**
+     * A keyboard sends its delete key as a key press. If the Claude panel is open and its input
+     * field lost the focus, that press would reach nothing, so the panel gets to pick it up first.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (ready && assistantPanel.rescueKey(event)) return true
+        return super.dispatchKeyEvent(event)
     }
 
     private fun leaveToOtherHome() {

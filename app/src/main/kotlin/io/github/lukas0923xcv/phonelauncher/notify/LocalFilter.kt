@@ -86,12 +86,13 @@ class LocalFilter(private val file: File?) {
         } ?: return
         try {
             val json = JSONObject(text)
-            keepDocs = json.optInt("keep")
-            removeDocs = json.optInt("remove")
+            // Counts below zero cannot come from learning. They would turn the chance into nonsense.
+            keepDocs = json.optInt("keep").coerceAtLeast(0)
+            removeDocs = json.optInt("remove").coerceAtLeast(0)
             val words = json.optJSONObject("words") ?: return
             for (key in words.keys()) {
                 val pair = words.optJSONArray(key) ?: continue
-                counts[key] = intArrayOf(pair.optInt(0), pair.optInt(1))
+                counts[key] = intArrayOf(pair.optInt(0).coerceAtLeast(0), pair.optInt(1).coerceAtLeast(0))
             }
         } catch (e: Exception) {
             // A damaged file starts the learning over. It holds nothing else.
