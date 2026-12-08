@@ -62,10 +62,7 @@ class WallpaperFinder(private val context: Context) {
         val candidates = candidates(from, to, album)
         if (candidates.isEmpty()) return null
         val sheet = contactSheet(candidates)
-        val prompt = "These are ${candidates.size} photos, numbered in their top left corners. " +
-            "Which one fits this request for a phone wallpaper best: \"$description\"? " +
-            "A wallpaper is upright and has a calm area where icons can sit. " +
-            "Answer with the number only, or 0 if none of them fits."
+        val prompt = PhotoChoice.prompt(candidates.size, description)
         val content = JSONArray()
             .put(
                 JSONObject().put("type", "image").put(
@@ -76,7 +73,7 @@ class WallpaperFinder(private val context: Context) {
             .put(JSONObject().put("type", "text").put("text", prompt))
         val messages = JSONArray().put(JSONObject().put("role", "user").put("content", content))
         val answer = ClaudeClient.textOf(
-            client.send(ClaudeClient.Model.FAST, "You pick photos for a phone's wallpaper.", messages),
+            client.send(ClaudeClient.Model.FAST, PhotoChoice.SYSTEM, messages),
         )
         val chosen = PhotoChoice.parseAnswer(answer, candidates.size)?.let { candidates[it] } ?: return null
         return Found(chosen.uri, chosen.takenAt, chosen.album)
@@ -119,9 +116,9 @@ class WallpaperFinder(private val context: Context) {
 
     /** Up to 20 previews in a grid of five columns, each with its number. Returned as base64 JPEG. */
     private fun contactSheet(candidates: List<Candidate>): String {
-        val columns = 5
-        val rows = (candidates.size + columns - 1) / columns
-        val sheet = Bitmap.createBitmap(columns * CELL, rows * CELL, Bitmap.Config.ARGB_8888)
+        val sheet = Bitmap.createBitmap(
+            PhotoChoice.SHEET_COLUMNS * CELL, PhotoChoice.sheetRows(candidates.size) * CELL, Bitmap.Config.ARGB_8888,
+        )
         val canvas = Canvas(sheet)
         canvas.drawColor(Color.DKGRAY)
         val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -132,16 +129,12 @@ class WallpaperFinder(private val context: Context) {
         }
         val box = Paint().apply { color = 0xAA000000.toInt() }
         candidates.forEachIndexed { index, candidate ->
-            val left = (index % columns) * CELL
-            val top = (index / columns) * CELL
+            val (left, top) = PhotoChoice.sheetCell(index, CELL)
             try {
                 val thumb = context.contentResolver.loadThumbnail(candidate.uri, Size(CELL, CELL), null)
-                val scale = minOf(CELL.toFloat() / thumb.width, CELL.toFloat() / thumb.height)
-                val w = (thumb.width * scale).toInt()
-                val h = (thumb.height * scale).toInt()
-                val dx = left + (CELL - w) / 2
-                val dy = top + (CELL - h) / 2
-                canvas.drawBitmap(thumb, null, Rect(dx, dy, dx + w, dy + h), null)
+                PhotoChoice.fitInCell(thumb.width, thumb.height, CELL)?.let { fit ->
+                    canvas.drawBitmap(thumb, null, Rect(left + fit[0], top + fit[1], left + fit[2], top + fit[3]), null)
+                }
                 thumb.recycle()
             } catch (e: Exception) {
                 // A photo without a preview stays a grey square. Its number still counts.
