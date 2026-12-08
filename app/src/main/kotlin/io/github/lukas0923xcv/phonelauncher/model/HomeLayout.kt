@@ -139,6 +139,25 @@ class HomeLayout(columns: Int, rows: Int, dockSlots: Int) {
         return true
     }
 
+    /**
+     * Gives an item on a page a new size. It stays where it is when the new size fits there, and
+     * moves to the nearest region with room otherwise. Returns false and changes nothing when the
+     * item is not on a page or its page has no room for the new size.
+     */
+    fun resizeItem(item: HomeItem, spanX: Int, spanY: Int): Boolean {
+        if (item.container != Container.DESKTOP || items.none { it === item }) return false
+        val cell = if (isRegionFree(Container.DESKTOP, item.page, item.x, item.y, spanX, spanY, ignore = item)) {
+            Cell(item.x, item.y)
+        } else {
+            findFreeCell(Container.DESKTOP, item.page, spanX, spanY, item.x, item.y, ignore = item) ?: return false
+        }
+        item.spanX = spanX
+        item.spanY = spanY
+        item.x = cell.x
+        item.y = cell.y
+        return true
+    }
+
     /** Puts an item on the first free region from [startPage] on. */
     fun placeAnywhere(item: HomeItem, startPage: Int = 0): Placement {
         item.spanX = item.spanX.coerceIn(1, columns)

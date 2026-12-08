@@ -45,7 +45,6 @@ import io.github.lukas0923xcv.phonelauncher.apps.AppRepository
 import io.github.lukas0923xcv.phonelauncher.apps.ShortcutAccess
 import io.github.lukas0923xcv.phonelauncher.launcherApp
 import io.github.lukas0923xcv.phonelauncher.model.AppItem
-import io.github.lukas0923xcv.phonelauncher.model.Cell
 import io.github.lukas0923xcv.phonelauncher.model.Container
 import io.github.lukas0923xcv.phonelauncher.model.FolderItem
 import io.github.lukas0923xcv.phonelauncher.model.HomeItem
@@ -1022,19 +1021,10 @@ class HomeActivity :
     private fun applyResize(item: WidgetItem, spanX: Int, spanY: Int) {
         if (spanX == item.spanX && spanY == item.spanY) return
         if (layout.items.none { it === item }) return
-        // Stay in place when the larger size fits there, otherwise move to the nearest spot that has room.
-        val cell = if (layout.isRegionFree(Container.DESKTOP, item.page, item.x, item.y, spanX, spanY, ignore = item)) {
-            Cell(item.x, item.y)
-        } else {
-            layout.findFreeCell(Container.DESKTOP, item.page, spanX, spanY, item.x, item.y, ignore = item)
-        }
-        if (cell == null) {
+        if (!layout.resizeItem(item, spanX, spanY)) {
             toast(R.string.no_room_here)
             return
         }
-        item.spanX = spanX
-        item.spanY = spanY
-        layout.place(item, Container.DESKTOP, item.page, cell.x, cell.y)
         commit()
     }
 
