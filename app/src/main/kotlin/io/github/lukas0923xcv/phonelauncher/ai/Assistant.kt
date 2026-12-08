@@ -6,6 +6,7 @@ import android.provider.Settings
 import io.github.lukas0923xcv.phonelauncher.LauncherApp
 import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
 import io.github.lukas0923xcv.phonelauncher.apps.IconPack
+import io.github.lukas0923xcv.phonelauncher.apps.IconTint
 import io.github.lukas0923xcv.phonelauncher.model.AppItem
 import io.github.lukas0923xcv.phonelauncher.model.ArrangementSpec
 import io.github.lukas0923xcv.phonelauncher.model.Container
@@ -26,9 +27,10 @@ import java.util.Locale
 
 /**
  * The conversation behind the Claude bar. [snapshot] runs on the main thread and describes the
- * phone to Claude; [ask] runs on a background thread, talks to the API and returns what Claude
- * wants to do. Nothing changes on the phone here: the home screen applies the actions after the
- * user tapped Apply.
+ * phone to Claude; [ask], [note] and [reset] run on the one background thread of the
+ * [io.github.lukas0923xcv.phonelauncher.home.AssistantController], one after the other, so the
+ * conversation is never changed from two threads at once. Nothing changes on the phone here: the
+ * home screen applies the actions after the user tapped Apply.
  */
 class Assistant(private val context: Context, private val app: LauncherApp) {
 
@@ -44,12 +46,10 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
     class Turn(val reply: String, val actions: List<PlannedAction>, val usedStrongModel: Boolean)
 
     private var messages = JSONArray()
-    private var model = ClaudeClient.Model.FAST
     private var refs: Map<String, Ref> = emptyMap()
 
     fun reset() {
         messages = JSONArray()
-        model = ClaudeClient.Model.FAST
     }
 
     // What Claude sees
@@ -130,6 +130,17 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
             out.append("p$index \"${pack.label}\" ")
         }
         out.append('\n')
+        val color = prefs.iconColor
+        out.append("Icon colour: ").append(
+            when {
+                color == null -> "off (every app in its own colours)"
+                color == IconTint.WALLPAPER -> "one colour taken from the wallpaper"
+                else -> "one colour, $color"
+            },
+        )
+        val wallpaper = app.icons.wallpaperColors()
+        if (wallpaper.isNotEmpty()) out.append(". Main colours of the wallpaper: ").append(wallpaper.joinToString(", "))
+        out.append('\n')
 
         out.append("\nNotification cleanup: ${onOff(prefs.cleanupEnabled)}")
         out.append(if (CleanupService.isConnected) " (notification access granted)" else " (notification access not granted)")
@@ -153,7 +164,6 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
         }
         if (photoAlbums.isNotEmpty()) out.append("\nPhoto albums: ").append(photoAlbums.joinToString(", ")).append('\n')
 
-        this.refs = refs
         return Snapshot(out.toString(), refs)
     }
 
@@ -181,20 +191,30 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
 
     // The conversation
 
-    /** Blocks on the network. Throws [ClaudeClient.ClaudeException]. */
-    fun ask(client: ClaudeClient, request: String, snapshot: Snapshot): Turn {
+    /**
+     * Blocks on the network. Throws [ClaudeClient.ClaudeException]. The conversation keeps this
+     * request and its answer only when it went through and [cancelled] is still false at the end.
+     * A failed or cancelled request leaves the conversation as it was, so a half-finished tool
+     * call never ends up in it, which the API would refuse on every later request.
+     */
+    fun ask(client: ClaudeClient, request: String, snapshot: Snapshot, cancelled: () -> Boolean): Turn {
         refs = snapshot.refs
         val first = "Current state of the phone:\n${snapshot.text}\nThe user's request: $request"
         val startIndex = messages.length()
-        messages.put(ClaudeClient.userText(first))
-        var usedStrong = model == ClaudeClient.Model.STRONG
+        var conversation = copyOf(messages)
+        conversation.put(ClaudeClient.userText(first))
+        // Every request starts on the fast model. A conversation that once needed the strong one
+        // does not stay on it for the small requests that follow.
+        var model = ClaudeClient.Model.FAST
+        var usedStrong = false
         var actions = ArrayList<PlannedAction>()
         var reply = ""
         var rounds = 0
         while (rounds++ < MAX_ROUNDS) {
-            val response = client.send(model, SYSTEM, messages, tools())
+            if (cancelled()) return Turn(reply, emptyList(), usedStrong)
+            val response = client.send(model, SYSTEM, conversation, tools(model))
             val content = response.optJSONArray("content") ?: JSONArray()
-            messages.put(JSONObject().put("role", "assistant").put("content", content))
+            conversation.put(JSONObject().put("role", "assistant").put("content", content))
             reply = ClaudeClient.textOf(response).ifEmpty { reply }
             val uses = (0 until content.length()).mapNotNull { content.optJSONObject(it) }
                 .filter { it.optString("type") == "tool_use" }
@@ -203,9 +223,9 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
             if (model == ClaudeClient.Model.FAST && uses.any { it.optString("name") == "use_stronger_model" }) {
                 // The same request again, from the start, on the stronger model. The fast model's turns are dropped.
                 val restart = JSONArray()
-                for (i in 0 until startIndex) restart.put(messages.get(i))
+                for (i in 0 until startIndex) restart.put(conversation.get(i))
                 restart.put(ClaudeClient.userText(first))
-                messages = restart
+                conversation = restart
                 model = ClaudeClient.Model.STRONG
                 usedStrong = true
                 actions = ArrayList()
@@ -227,16 +247,47 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                         .put("content", text).put("is_error", isError),
                 )
             }
-            messages.put(JSONObject().put("role", "user").put("content", results))
+            conversation.put(JSONObject().put("role", "user").put("content", results))
         }
+        if (rounds > MAX_ROUNDS) {
+            // Out of rounds with tool results as the last message. A short closing answer keeps
+            // the conversation in turns for the next request.
+            conversation.put(JSONObject().put("role", "assistant").put("content", reply.ifBlank { "Stopped here." }))
+        }
+        if (!cancelled()) messages = trimmed(conversation)
         return Turn(reply, actions, usedStrong)
     }
 
     /** Tells the conversation that the user applied or dropped the last proposal. */
     fun note(text: String) {
+        if (messages.length() == 0) return
         messages.put(ClaudeClient.userText(text))
         // Two user messages in a row are merged by the API, but a reply in between keeps the record clear.
         messages.put(JSONObject().put("role", "assistant").put("content", "OK."))
+    }
+
+    private fun copyOf(array: JSONArray): JSONArray {
+        val copy = JSONArray()
+        for (i in 0 until array.length()) copy.put(array.get(i))
+        return copy
+    }
+
+    /**
+     * Each request carries the whole phone state, so a long conversation grows fast. Only the
+     * last requests are kept; a cut is made only where a request of the user starts, never
+     * between a tool call and its result.
+     */
+    private fun trimmed(array: JSONArray): JSONArray {
+        val starts = (0 until array.length()).filter { i ->
+            val message = array.optJSONObject(i) ?: return@filter false
+            message.optString("role") == "user" && message.opt("content") is String &&
+                message.optString("content").startsWith("Current state of the phone:")
+        }
+        if (starts.size <= MAX_REQUESTS_KEPT) return array
+        val from = starts[starts.size - MAX_REQUESTS_KEPT]
+        val kept = JSONArray()
+        for (i in from until array.length()) kept.put(array.get(i))
+        return kept
     }
 
     private fun handle(client: ClaudeClient, name: String, input: JSONObject, actions: MutableList<PlannedAction>): String {
@@ -283,6 +334,16 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                 QUEUED
             }
             "change_launcher_settings" -> {
+                var iconColor: String? = null
+                if (input.has("icon_color")) {
+                    val value = input.optString("icon_color").trim()
+                    iconColor = when {
+                        value.equals("off", ignoreCase = true) || value.equals("none", ignoreCase = true) -> ""
+                        value.equals(IconTint.WALLPAPER, ignoreCase = true) -> IconTint.WALLPAPER
+                        else -> IconTint.parse(value)?.let { IconTint.format(it) }
+                            ?: return "icon_color must be \"wallpaper\", \"off\" or a colour as #RRGGBB."
+                    }
+                }
                 var pack: String? = null
                 var packLabel: String? = null
                 if (input.has("icon_pack")) {
@@ -303,6 +364,7 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                     showLabels = optBool(input, "show_app_names"),
                     iconPack = pack,
                     iconPackLabel = packLabel,
+                    iconColor = iconColor,
                     swipeDown = optBool(input, "swipe_down_for_notifications"),
                     keyboard = optBool(input, "keyboard_with_app_list"),
                 )
@@ -444,7 +506,7 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
     private fun optBool(json: JSONObject, name: String): Boolean? =
         if (json.has(name) && !json.isNull(name)) json.optBoolean(name) else null
 
-    private fun tools(): JSONArray {
+    private fun tools(model: ClaudeClient.Model): JSONArray {
         val t = ArrayList<JSONObject>()
         val entry = JSONObject().put("type", "object").put(
             "properties",
@@ -496,6 +558,14 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                 .put("icon_size", JSONObject().put("type", "integer"))
                 .put("show_app_names", JSONObject().put("type", "boolean"))
                 .put("icon_pack", str("A p-ref, or \"none\" for the apps' own icons"))
+                .put(
+                    "icon_color",
+                    str(
+                        "Show every icon in one colour: \"wallpaper\" takes the colour from the wallpaper, " +
+                            "\"#RRGGBB\" a colour of your choice (pick one that suits the wallpaper colours in the state), " +
+                            "\"off\" brings back the apps' own colours. Works with or without an icon pack.",
+                    ),
+                )
                 .put("swipe_down_for_notifications", JSONObject().put("type", "boolean"))
                 .put("keyboard_with_app_list", JSONObject().put("type", "boolean")),
         )
@@ -577,6 +647,9 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
         const val QUEUED = "Queued. The user sees it in a preview and applies it."
         const val MAX_ROUNDS = 8
 
+        /** Requests of the user the conversation remembers, with their answers. */
+        const val MAX_REQUESTS_KEPT = 6
+
         val SETTINGS_PAGES = linkedMapOf(
             "wifi" to Settings.ACTION_WIFI_SETTINGS,
             "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
@@ -606,6 +679,9 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
             You act only through the tools. Every change goes into a preview, and nothing happens until the user taps
             Apply, so propose the whole change at once and do not ask for confirmation yourself.
             Refer to apps, items, folders, rules and focus times only by the refs in the state.
+            Every request comes with the current state of the phone; earlier states in the conversation are out of date.
+            Icons can be shown in one colour (change_launcher_settings, icon_color), in any colour or matching the
+            wallpaper, and icon packs that are installed can be switched on.
             Answer in the user's language in one or two short sentences: what you propose, or the answer to the question.
             If no tool can do what was asked, say so plainly.
             You cannot uninstall apps, delete files, send messages or create pictures.

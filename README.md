@@ -69,7 +69,7 @@ Touch and hold an empty spot of the home screen and choose Launcher settings.
 
 | Section | Settings |
 |---|---|
-| Home screen | Columns (3 to 7), rows (4 to 9), apps in the dock (3 to 7), icon size, app names on or off, icon pack |
+| Home screen | Columns (3 to 7), rows (4 to 9), apps in the dock (3 to 7), icon size, app names on or off, icon pack, icon colour |
 | App list | Open the keyboard together with the list, hidden apps |
 | Gestures | Swipe down for notifications, double tap to lock |
 | Claude | API key, Claude bar on the home screen, sorting new apps into folders, list of Claude's changes with Undo |
@@ -77,6 +77,8 @@ Touch and hold an empty spot of the home screen and choose Launcher settings.
 | Backup of the arrangement | Save to a file, load from a file, bring back an earlier arrangement |
 
 Icon packs are separate apps. Phone Launcher reads packs in the `appfilter.xml` format that ADW Launcher and Nova Launcher established.
+
+Icon colour shows every icon in one colour: matching the wallpaper, one of seven preset colours, or any colour as #RRGGBB. Each icon becomes a tile in a dark shade of the colour with its symbol in a light shade, the other way round on a light wallpaper. Apps that ship a one-colour symbol (Android's themed icons) show that symbol; all others are recoloured from their normal icon. It works with an icon pack too. With "matching the wallpaper", the colour follows a new wallpaper the next time the home screen comes back.
 
 ### Double tap to lock
 
@@ -101,9 +103,11 @@ Everything in this section is off until you switch it on, and nothing is sent an
 
 ### What the bar does
 
-Requests go to Claude Haiku 5.5. When Haiku judges a request too large, for example a complete reordering of all pages, it hands it to Claude Opus 5.5, and the panel says so. Every request carries a description of the home screen and the list of installed apps, so its size grows with the number of apps. The usage page of the Anthropic Console shows what the requests cost.
+Requests go to Claude Haiku 5.5. When Haiku judges a request too large, for example a complete reordering of all pages, it hands it to Claude Opus 5.5, and the panel says so. The next request starts on Haiku again. Every request carries a description of the home screen and the list of installed apps, so its size grows with the number of apps.
 
-Claude can rearrange the home screen (pages, dock, folders, removing icons), open apps and settings pages, set timers and alarms, change the launcher settings, hide apps from the app list, find a wallpaper in your photos, and make notification rules and focus times. Every change first appears as a preview with Apply and Cancel. Opening an app or a settings page happens at once, since it changes nothing.
+The panel keeps the conversation, so a follow-up such as "and the games too" works. Closing the panel keeps it as well; after ten minutes closed, or with New chat at the top of the panel, it starts over. Of a long conversation only the last six requests go along. A tap next to the panel with the keyboard open only puts the keyboard away. The usage page of the Anthropic Console shows what the requests cost.
+
+Claude can rearrange the home screen (pages, dock, folders, removing icons), open apps and settings pages, set timers and alarms, change the launcher settings (including the icon colour), hide apps from the app list, find a wallpaper in your photos, and make notification rules and focus times. Every change first appears as a preview with Apply and Cancel. Opening an app or a settings page happens at once, since it changes nothing.
 
 Each applied change is recorded with the arrangement and settings from before it. The panel offers Undo right after a change, and Launcher settings > Changes by Claude lists the last 20.
 
@@ -200,7 +204,7 @@ For a local build, install JDK 17 and the Android SDK with platform 36 and run `
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 83 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, and focus times.
+`./gradlew testDebugUnitTest` runs 89 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the colours of single-colour icons, the search, the notification rules with the protection of codes and banking, and focus times.
 
 `ci/smoke_test.py` drives an Android emulator through `adb` and uses the app with taps, drags and the home button. It has 18 steps.
 

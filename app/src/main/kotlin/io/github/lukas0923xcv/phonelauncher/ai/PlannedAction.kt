@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import io.github.lukas0923xcv.phonelauncher.R
 import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
+import io.github.lukas0923xcv.phonelauncher.apps.IconTint
+import io.github.lukas0923xcv.phonelauncher.settings.IconColors
 import io.github.lukas0923xcv.phonelauncher.model.ArrangementSpec
 import io.github.lukas0923xcv.phonelauncher.notify.FocusTime
 import io.github.lukas0923xcv.phonelauncher.notify.NotificationRule
@@ -55,6 +57,8 @@ sealed class PlannedAction {
         /** A package name, "" for the apps' own icons, null for no change. */
         val iconPack: String? = null,
         val iconPackLabel: String? = null,
+        /** [IconTint.WALLPAPER], "#RRGGBB", "" for the apps' own colours, null for no change. */
+        val iconColor: String? = null,
         val swipeDown: Boolean? = null,
         val keyboard: Boolean? = null,
     ) : PlannedAction() {
@@ -69,6 +73,7 @@ sealed class PlannedAction {
                 parts += context.getString(R.string.settings_icon_pack) + ": " +
                     (iconPackLabel ?: context.getString(R.string.settings_icon_pack_default))
             }
+            iconColor?.let { parts += context.getString(R.string.settings_icon_color) + ": " + IconColors.describe(context, it) }
             swipeDown?.let { parts += context.getString(R.string.settings_swipe_down) + ": " + onOff(context, it) }
             keyboard?.let { parts += context.getString(R.string.settings_keyboard) + ": " + onOff(context, it) }
             return context.getString(R.string.plan_settings, parts.joinToString(", "))

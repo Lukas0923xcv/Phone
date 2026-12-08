@@ -133,7 +133,7 @@ class HomeActivity :
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            Prefs.KEY_ICON_SIZE, Prefs.KEY_ICON_PACK, Prefs.KEY_SHOW_LABELS -> restyle()
+            Prefs.KEY_ICON_SIZE, Prefs.KEY_ICON_PACK, Prefs.KEY_ICON_COLOR, Prefs.KEY_SHOW_LABELS -> restyle()
             Prefs.KEY_HIDDEN -> refreshDrawerApps()
             Prefs.KEY_ASSISTANT -> updateAssistantBar()
         }
@@ -214,7 +214,8 @@ class HomeActivity :
         keepOrRevert.onResume()
         val wasDark = darkText
         readWallpaperTone()
-        if (wasDark != darkText) restyle()
+        // A new wallpaper also gives icons that take their colour from it a new colour.
+        if (wasDark != darkText || app.icons.isOutOfDate()) restyle()
         // The API key is set in the settings screen, which does not tell this screen.
         updateAssistantBar()
         focusChanged()

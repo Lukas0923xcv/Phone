@@ -43,6 +43,7 @@ class SettingsActivity : Activity() {
 
     private lateinit var app: LauncherApp
     private lateinit var iconPackValue: TextView
+    private lateinit var iconColorValue: TextView
     private lateinit var hiddenValue: TextView
     private lateinit var doubleTapSwitch: Switch
     private lateinit var lockStatus: TextView
@@ -117,6 +118,9 @@ class SettingsActivity : Activity() {
         )
         column.addView(switchRow(R.string.settings_labels, prefs.showLabels) { prefs.showLabels = it })
         iconPackValue = valueRow(column, R.string.settings_icon_pack) { chooseIconPack() }
+        iconColorValue = valueRow(column, R.string.settings_icon_color) {
+            IconColors.choose(this, app.prefs) { refreshValues() }
+        }
 
         column.addView(header(R.string.settings_app_list))
         column.addView(switchRow(R.string.settings_keyboard, prefs.keyboardOnDrawerOpen) { prefs.keyboardOnDrawerOpen = it })
@@ -167,6 +171,7 @@ class SettingsActivity : Activity() {
         val pack = prefs.iconPack
         val packLabel = if (pack == null) null else IconPack.installed(this).firstOrNull { it.packageName == pack }?.label
         iconPackValue.text = packLabel ?: getString(R.string.settings_icon_pack_default)
+        iconColorValue.text = IconColors.describe(this, prefs.iconColor)
 
         val hidden = prefs.hiddenApps.size
         hiddenValue.text = if (hidden == 0) {

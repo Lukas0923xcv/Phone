@@ -1,12 +1,16 @@
 package io.github.lukas0923xcv.phonelauncher.apps
 
+import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
@@ -60,16 +64,55 @@ class IconCache(context: Context) {
 
     private var filledForSize = -1
     private var filledForPack: String? = null
+    private var filledForTint: IconTint.Palette? = null
 
-    /** Forgets every icon when the icon size or icon pack setting differs from what the cache was filled with. */
+    /** The colours of single-colour icons, or null for the apps' own colours. Read by the workers. */
+    @Volatile
+    private var tint: IconTint.Palette? = null
+
+    /** True when the icon size, icon pack or icon colour differs from what the cache was filled with. */
+    fun isOutOfDate(): Boolean {
+        val prefs = context.launcherApp.prefs
+        return prefs.iconSizeDp != filledForSize || prefs.iconPack != filledForPack || resolveTint() != filledForTint
+    }
+
+    /** Forgets every icon when the icon size, icon pack or icon colour differs from what the cache was filled with. */
     fun syncWithSettings() {
         val prefs = context.launcherApp.prefs
         val size = prefs.iconSizeDp
         val packName = prefs.iconPack
-        if (size == filledForSize && packName == filledForPack) return
+        val palette = resolveTint()
+        if (size == filledForSize && packName == filledForPack && palette == filledForTint) return
         filledForSize = size
         filledForPack = packName
+        filledForTint = palette
+        tint = palette
         clear()
+    }
+
+    /** The colour of the wallpaper as "#RRGGBB" values, the most prominent first. Empty when the phone does not tell. */
+    fun wallpaperColors(): List<String> {
+        val colors = readWallpaperColors() ?: return emptyList()
+        return listOfNotNull(colors.primaryColor, colors.secondaryColor, colors.tertiaryColor)
+            .map { IconTint.format(it.toArgb()) }
+    }
+
+    private fun readWallpaperColors(): WallpaperColors? = try {
+        context.getSystemService(WallpaperManager::class.java)?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun resolveTint(): IconTint.Palette? {
+        val setting = context.launcherApp.prefs.iconColor ?: return null
+        val colors = readWallpaperColors()
+        val lightWallpaper = colors != null && colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
+        val base = if (setting == IconTint.WALLPAPER) {
+            colors?.primaryColor?.toArgb() ?: IconTint.FALLBACK
+        } else {
+            IconTint.parse(setting) ?: return null
+        }
+        return IconTint.palette(base, lightWallpaper)
     }
 
     /** Forgets the icons of one app, after it was updated. */
@@ -175,10 +218,52 @@ class IconCache(context: Context) {
             val info = launcherApps?.resolveActivity(Intent().setComponent(entry.component), entry.user)
             drawable = info?.getIcon(density) ?: context.packageManager.defaultActivityIcon
         }
-        var bitmap = render(drawable, size)
-        if (!themed && pack != null) pack.styleUnthemed(bitmap, size, entry.key)?.let { bitmap = it }
+        val palette = tint
+        // An app's own one-colour symbol (Android's themed icons) looks best. The rest is recoloured.
+        val mono: Bitmap? = if (palette != null && !themed) monochrome(drawable, size, palette) else null
+        var bitmap: Bitmap = mono ?: render(drawable, size)
+        if (mono == null) {
+            if (!themed && pack != null) {
+                val styled = pack.styleUnthemed(bitmap, size, entry.key)
+                if (styled != null) bitmap = styled
+            }
+            if (palette != null) bitmap = recolour(bitmap, size, palette)
+        }
         if (!context.launcherApp.apps.isMainUser(entry.userSerial)) bitmap = badge(bitmap, entry.user, size)
         return bitmap
+    }
+
+    /** The app's monochrome layer on a tile of the palette, or null when the app has none. */
+    private fun monochrome(drawable: Drawable, size: Int, palette: IconTint.Palette): Bitmap? {
+        val adaptive = drawable as? AdaptiveIconDrawable ?: return null
+        val symbol = adaptive.monochrome ?: return null
+        val tinted = (symbol.constantState?.newDrawable(context.resources) ?: symbol).mutate()
+        tinted.setTint(palette.foreground)
+        return render(AdaptiveIconDrawable(ColorDrawable(palette.background), tinted), size)
+    }
+
+    /** The icon in the two colours of the palette. A bare symbol without a tile gets a round one. */
+    private fun recolour(bitmap: Bitmap, size: Int, palette: IconTint.Palette): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val hasTile = IconTint.recolour(pixels, palette)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        if (hasTile) {
+            out.setPixels(pixels, 0, w, 0, 0, w, h)
+            return out
+        }
+        val symbol = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        paint.color = palette.background
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+        // The symbol shrinks to fit inside the circle.
+        val inset = size * 0.18f
+        canvas.drawBitmap(symbol, null, android.graphics.RectF(inset, inset, size - inset, size - inset), paint)
+        symbol.recycle()
+        return out
     }
 
     private fun renderShortcut(item: ShortcutItem, user: UserHandle?, size: Int): Bitmap? {
@@ -187,6 +272,7 @@ class IconCache(context: Context) {
         val info = access.find(item.packageName, item.shortcutId, user) ?: return null
         val drawable = access.icon(info, context.resources.displayMetrics.densityDpi) ?: return null
         var bitmap = render(drawable, size)
+        tint?.let { bitmap = recolour(bitmap, size, it) }
         if (!context.launcherApp.apps.isMainUser(item.userSerial)) bitmap = badge(bitmap, user, size)
         return bitmap
     }
