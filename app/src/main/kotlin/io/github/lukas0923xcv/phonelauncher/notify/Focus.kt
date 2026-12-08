@@ -3,6 +3,7 @@ package io.github.lukas0923xcv.phonelauncher.notify
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.Locale
 
 /**
  * A focus time, for example "school, Monday to Friday, 08:00 to 12:00". While it runs, its apps
@@ -33,7 +34,9 @@ class FocusTime(
     /** Minutes from [minute] until this focus time ends, when it is active. */
     fun minutesLeft(minute: Int): Int = if (minute < end) end - minute else MINUTES_PER_DAY - minute + end
 
-    fun describeTime(): String = "%02d:%02d-%02d:%02d".format(start / 60, start % 60, end / 60, end % 60)
+    // Locale.ROOT: Claude reads this text too, and some languages would write it in digits of their own.
+    fun describeTime(): String =
+        String.format(Locale.ROOT, "%02d:%02d-%02d:%02d", start / 60, start % 60, end / 60, end % 60)
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)

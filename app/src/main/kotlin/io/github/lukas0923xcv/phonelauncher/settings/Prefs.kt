@@ -100,6 +100,6 @@ class Prefs(context: Context) {
             return hex.toInt(16) or 0xFF000000.toInt()
         }
 
-        fun formatColor(color: Int): String = "#%06X".format(color and 0xFFFFFF)
+        fun formatColor(color: Int): String = String.format(java.util.Locale.ROOT, "#%06X", color and 0xFFFFFF)
     }
 }

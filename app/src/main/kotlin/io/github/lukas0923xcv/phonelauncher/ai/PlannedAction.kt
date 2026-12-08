@@ -7,6 +7,7 @@ import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
 import io.github.lukas0923xcv.phonelauncher.model.ArrangementSpec
 import io.github.lukas0923xcv.phonelauncher.notify.FocusTime
 import io.github.lukas0923xcv.phonelauncher.notify.NotificationRule
+import java.util.Locale
 
 /**
  * One thing Claude wants to do. The panel shows [describe] for each in the preview, and nothing
@@ -33,17 +34,13 @@ sealed class PlannedAction {
     }
 
     class Timer(val seconds: Int, val label: String?) : PlannedAction() {
-        override fun describe(context: Context): String {
-            val m = seconds / 60
-            val s = seconds % 60
-            val time = if (m >= 60) "%d:%02d:%02d".format(m / 60, m % 60, s) else "%d:%02d".format(m, s)
-            return context.getString(R.string.plan_timer, time) + (label?.let { " ($it)" } ?: "")
-        }
+        override fun describe(context: Context): String =
+            context.getString(R.string.plan_timer, clock(seconds)) + (label?.let { " ($it)" } ?: "")
     }
 
     class Alarm(val hour: Int, val minute: Int, val label: String?, val days: List<Int>) : PlannedAction() {
         override fun describe(context: Context) =
-            context.getString(R.string.plan_alarm, "%02d:%02d".format(hour, minute)) + (label?.let { " ($it)" } ?: "")
+            context.getString(R.string.plan_alarm, timeOfDay(hour, minute)) + (label?.let { " ($it)" } ?: "")
     }
 
     class ChangeSettings(
@@ -128,6 +125,19 @@ sealed class PlannedAction {
     }
 
     companion object {
+        /** A length of time the way a timer shows it: 1:30 for ninety seconds, 1:00:00 for an hour. */
+        fun clock(seconds: Int): String {
+            val total = seconds.coerceAtLeast(0)
+            val m = total / 60
+            val s = total % 60
+            // Locale.ROOT: some languages have their own digits, which a clock app does not show either.
+            return if (m >= 60) String.format(Locale.ROOT, "%d:%02d:%02d", m / 60, m % 60, s)
+            else String.format(Locale.ROOT, "%d:%02d", m, s)
+        }
+
+        /** A time of day as 07:05. */
+        fun timeOfDay(hour: Int, minute: Int): String = String.format(Locale.ROOT, "%02d:%02d", hour, minute)
+
         fun describeTint(context: Context, tint: String): String = when (tint) {
             "" -> context.getString(R.string.icon_color_original)
             "wallpaper" -> context.getString(R.string.icon_color_wallpaper)
