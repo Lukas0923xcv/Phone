@@ -1,6 +1,7 @@
 package io.github.lukas0923xcv.phonelauncher.ai
 
 import io.github.lukas0923xcv.phonelauncher.LauncherApp
+import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -21,6 +22,11 @@ class AssistantSession(app: LauncherApp) {
 
     /** Answers on their way from the background thread to whichever home screen is there. */
     val answers = Handover<Result<Assistant.Turn>>()
+
+    /** Claude's answer about where newly installed apps belong. */
+    class Sorted(val fresh: List<AppEntry>, val answer: String)
+
+    val sorted = Handover<Sorted>()
 
     @Volatile
     var client: ClaudeClient? = null

@@ -13,6 +13,8 @@ import io.github.lukas0923xcv.phonelauncher.R
 import io.github.lukas0923xcv.phonelauncher.ai.ActionRunner
 import io.github.lukas0923xcv.phonelauncher.ai.Assistant
 import io.github.lukas0923xcv.phonelauncher.ai.AssistantPanel
+import io.github.lukas0923xcv.phonelauncher.ai.AssistantSession
+import io.github.lukas0923xcv.phonelauncher.ai.AutoSort
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeClient
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeData
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeEndpoint
@@ -50,6 +52,8 @@ class AssistantController(
         if (request == chat.generation) show(outcome)
     }
 
+    private val onSorted: (Int, AssistantSession.Sorted) -> Unit = { _, sorted -> placeNewApps(sorted.fresh, sorted.answer) }
+
     val isOpen: Boolean get() = panel.isOpen
 
     val isAvailable: Boolean get() = app.prefs.assistantEnabled && app.apiKey.hasKey
@@ -67,6 +71,7 @@ class AssistantController(
         }
         // Last: an answer that arrived in between is shown like any other.
         session.answers.attach(onAnswer)
+        session.sorted.attach(onSorted)
     }
 
     fun open(showKeyboard: Boolean) {
@@ -102,6 +107,7 @@ class AssistantController(
         // Android's question about the photos lies on top of the panel, which has to be there for the answer.
         chat.reopen = panel.isOpen && (rebuilding || chat.repeatAfterPhotoAccess != null)
         session.answers.detach(onAnswer)
+        session.sorted.detach(onSorted)
     }
 
     private fun say(text: String) {
@@ -316,40 +322,31 @@ class AssistantController(
         val fresh = entries.filter { it.key !in onHome && it.key !in app.prefs.hiddenApps }
         if (fresh.isEmpty()) return
         val folders = layout.items.filterIsInstance<FolderItem>()
-        val prompt = StringBuilder("Folders on the home screen:\n")
-        for (folder in folders) {
-            prompt.append("i${folder.id} \"${folder.title}\": ")
-                .append(folder.children.joinToString(", ") { (it as? AppItem)?.label ?: "" }).append('\n')
-        }
-        prompt.append("\nNewly installed apps:\n")
-        fresh.forEachIndexed { index, entry -> prompt.append("n$index \"${entry.label}\" (${entry.component.packageName})\n") }
-        prompt.append("\nFor each new app, answer one line: the n-ref, a space, and the folder ref it fits best, ")
-            .append("or NONE if no folder fits. Nothing else.")
+        val prompt = AutoSort.prompt(folders, fresh.map { AutoSort.NewApp(it.label, it.component.packageName) })
+        // Like a request in the panel, this may outlive the home screen that started it.
+        val shared = app
+        val held = session
+        val toMain = main
         worker.execute {
             val answer = try {
                 ClaudeClient.textOf(
-                    ClaudeClient(key, ClaudeEndpoint.of(activity)).send(
-                        ClaudeClient.Model.FAST, "You sort apps into home screen folders.",
-                        JSONArray().put(ClaudeClient.userText(prompt.toString())),
+                    ClaudeClient(key, ClaudeEndpoint.of(shared)).send(
+                        ClaudeClient.Model.FAST, AutoSort.SYSTEM,
+                        JSONArray().put(ClaudeClient.userText(prompt)),
                     ),
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Claude could not sort new apps", e)
                 ""
             }
-            main.post { if (!activity.isDestroyed) placeNewApps(fresh, answer) }
+            toMain.post { held.sorted.deliver(0, AssistantSession.Sorted(fresh, answer)) }
         }
     }
 
     private fun placeNewApps(fresh: List<AppEntry>, answer: String) {
         val layout = app.layouts.layout
-        val choice = HashMap<Int, Long>()
-        for (line in answer.lines()) {
-            val parts = line.trim().split(Regex("\\s+"))
-            val n = parts.getOrNull(0)?.removePrefix("n")?.toIntOrNull() ?: continue
-            val folderId = parts.getOrNull(1)?.removePrefix("i")?.toLongOrNull() ?: continue
-            choice[n] = folderId
-        }
+        val folderIds = layout.items.filterIsInstance<FolderItem>().map { it.id }.toSet()
+        val choice = AutoSort.parse(answer, fresh.size, folderIds)
         app.claude.addChange(
             ClaudeData.Change(
                 System.currentTimeMillis(),
