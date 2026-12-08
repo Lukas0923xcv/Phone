@@ -1,10 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12 and newer. The crash guard's memory is tied to this phone and stays out of backups and transfers. -->
+<!--
+    The crash guard's memory is tied to this phone. The encrypted API key can only be read with a
+    key that never leaves this phone, and the list of cleaned-up notifications holds message texts.
+    All three stay out of backups and transfers.
+-->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="safety.xml" />
+        <exclude domain="sharedpref" path="secret.xml" />
+        <exclude domain="file" path="claude/cleaned.json" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="safety.xml" />
+        <exclude domain="sharedpref" path="secret.xml" />
+        <exclude domain="file" path="claude/cleaned.json" />
     </device-transfer>
 </data-extraction-rules>

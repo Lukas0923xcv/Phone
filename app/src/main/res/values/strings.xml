@@ -130,4 +130,98 @@
     <string name="import_failed">This file is not a Phone Launcher arrangement</string>
     <string name="replace">Replace</string>
     <string name="settings_launcher">Launcher</string>
+    <!-- Claude -->
+    <string name="assistant_title" translatable="false">Claude</string>
+    <string name="assistant_bar">Ask Claude</string>
+    <string name="assistant_hint">Tidy up my home screen, set a timer…</string>
+    <string name="assistant_preview">Claude proposes</string>
+    <string name="assistant_apply">Apply</string>
+    <string name="assistant_undo">Undo</string>
+    <string name="assistant_mic">Speak</string>
+    <string name="assistant_send">Send</string>
+    <string name="assistant_you">You: %1$s</string>
+    <string name="assistant_thinking">Claude is working on it</string>
+    <string name="assistant_nothing">Claude had no answer to that.</string>
+    <string name="assistant_strong_model">This one went to the larger model, which costs more.</string>
+    <string name="assistant_applied">Done.</string>
+    <string name="assistant_undone">Taken back.</string>
+    <string name="assistant_no_key">No API key is stored. Add one in the launcher settings under Claude.</string>
+    <string name="assistant_no_voice">This phone has no speech input installed</string>
+    <string name="assistant_photos_granted">Photo access granted. Ask again for the wallpaper.</string>
+    <string name="assistant_photos_denied">Without photo access Claude cannot look for a wallpaper.</string>
+    <string name="assistant_error_connection">No connection to Claude. Check the internet connection.</string>
+    <string name="assistant_error_key">The API key was refused. Check it in the launcher settings.</string>
+    <string name="assistant_error_credit">The Anthropic account has no credit left.</string>
+    <string name="assistant_error_busy">Claude is busy right now. Try again in a minute.</string>
+    <string name="assistant_error_declined">Claude declined this request.</string>
+    <string name="assistant_error_other">Something went wrong with the request.</string>
+    <string name="plan_arrange">Rearrange the home screen: %1$s</string>
+    <string name="plan_launch">Open %1$s</string>
+    <string name="plan_open_settings">Open the settings page %1$s</string>
+    <string name="plan_timer">Timer for %1$s</string>
+    <string name="plan_alarm">Alarm at %1$s</string>
+    <string name="plan_settings">Change settings: %1$s</string>
+    <string name="plan_hide">Hide from the app list: %1$s</string>
+    <string name="plan_unhide">Show in the app list again: %1$s</string>
+    <string name="plan_wallpaper">Set the wallpaper: %1$s</string>
+    <string name="plan_photo_access">Ask for access to your photos</string>
+    <string name="plan_rule_remove">New rule, remove: %1$s</string>
+    <string name="plan_rule_keep">New rule, always keep: %1$s</string>
+    <string name="plan_rule_delete">Delete the rule: %1$s</string>
+    <string name="plan_focus">Focus time %1$s, %2$s, hides %3$d apps</string>
+    <string name="plan_focus_delete">Delete the focus time %1$s</string>
+    <string name="plan_auto_sort">Sort new apps with Claude: %1$s</string>
+    <string name="plan_undo">Take back the last change</string>
+    <string name="on">on</string>
+    <string name="off">off</string>
+    <string name="switch_on">Switch on</string>
+    <string name="switch_off">Switch off</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="every_day">every day</string>
+    <string-array name="weekdays_short">
+        <item>Mon</item>
+        <item>Tue</item>
+        <item>Wed</item>
+        <item>Thu</item>
+        <item>Fri</item>
+        <item>Sat</item>
+        <item>Sun</item>
+    </string-array>
+    <string name="wallpaper_set">Wallpaper set</string>
+    <string name="wallpaper_failed">The wallpaper could not be set</string>
+    <string name="auto_sort_change">New apps placed: %1$s</string>
+    <string name="auto_sort_into">%1$s into %2$s</string>
+    <string name="auto_sort_done">New on the home screen: %1$s</string>
+    <string name="settings_claude" translatable="false">Claude</string>
+    <string name="settings_claude_note">Claude runs through your own Anthropic API key and each request is billed to that account. Everything is off until you switch it on. Before anything changes you see a preview, and every change can be undone.</string>
+    <string name="settings_api_key">API key</string>
+    <string name="settings_api_key_set">Stored, encrypted on this phone</string>
+    <string name="settings_api_key_none">Not set</string>
+    <string name="settings_api_key_hint" translatable="false">sk-ant-…</string>
+    <string name="settings_api_key_text">Create a key at console.anthropic.com under API keys and paste it here. It is stored encrypted on this phone, is not part of the backup and goes only to Anthropic.</string>
+    <string name="settings_api_key_saved">API key stored</string>
+    <string name="settings_api_key_invalid">That does not look like an Anthropic API key. It starts with sk-ant-.</string>
+    <string name="settings_claude_bar">Claude bar on the home screen</string>
+    <string name="settings_auto_sort">Put new apps into a fitting folder</string>
+    <string name="settings_history">Changes by Claude</string>
+    <string name="settings_history_none">Claude has not changed anything yet.</string>
+    <string name="settings_undo_confirm">Take back this change and everything that came after it on the home screen?\n\n%1$s</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_cleanup">Clean up notifications</string>
+    <string name="settings_cleanup_no_access">Notification access is missing. Tap here to set it up.</string>
+    <string name="settings_access_text">To remove notifications, Phone Launcher needs notification access. Switch it on for Phone Launcher on the next screen.\n\nIf Android says the setting is restricted: open App info, tap the three dots in the top right corner and choose Allow restricted settings. Then try again.</string>
+    <string name="settings_open_access">Notification access</string>
+    <string name="settings_ask_claude">Ask Claude about notifications no rule covers</string>
+    <string name="settings_protected_note">Login codes, banking apps, calls, music and anything that cannot be swiped away are never removed. You make rules by telling Claude, for example: remove all Temu offers.</string>
+    <string name="settings_rules">Rules</string>
+    <string name="settings_rules_none">No rules yet. Tell Claude in the bar on the home screen what you want removed or kept.</string>
+    <string name="settings_rule_delete">Delete this rule?\n\n%1$s</string>
+    <string name="settings_cleaned">Removed in the last 24 hours</string>
+    <string name="settings_cleaned_none">Nothing was removed in the last 24 hours.</string>
+    <string name="cleaned_by_rule">by a rule</string>
+    <string name="cleaned_by_claude">by Claude</string>
+    <string name="cleaned_by_focus">held back by a focus time</string>
+    <string name="settings_focus">Focus times</string>
+    <string name="settings_focus_none">No focus times yet. Tell Claude, for example: hide games and Instagram weekdays from 8 to 17.</string>
 </resources>

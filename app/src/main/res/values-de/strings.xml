@@ -128,4 +128,95 @@
     <string name="import_failed">Diese Datei ist keine Anordnung von Phone Launcher</string>
     <string name="replace">Ersetzen</string>
     <string name="settings_launcher">Launcher</string>
+    <!-- Claude -->
+    <string name="assistant_bar">Claude fragen</string>
+    <string name="assistant_hint">Räum meinen Startbildschirm auf, stell einen Timer…</string>
+    <string name="assistant_preview">Claude schlägt vor</string>
+    <string name="assistant_apply">Ausführen</string>
+    <string name="assistant_undo">Rückgängig</string>
+    <string name="assistant_mic">Sprechen</string>
+    <string name="assistant_send">Senden</string>
+    <string name="assistant_you">Du: %1$s</string>
+    <string name="assistant_thinking">Claude arbeitet daran</string>
+    <string name="assistant_nothing">Darauf hatte Claude keine Antwort.</string>
+    <string name="assistant_strong_model">Diese Anfrage ging an das grössere Modell, das mehr kostet.</string>
+    <string name="assistant_applied">Erledigt.</string>
+    <string name="assistant_undone">Zurückgenommen.</string>
+    <string name="assistant_no_key">Es ist kein API-Schlüssel gespeichert. Füge einen in den Launcher-Einstellungen unter Claude hinzu.</string>
+    <string name="assistant_no_voice">Auf diesem Telefon ist keine Spracheingabe installiert</string>
+    <string name="assistant_photos_granted">Zugriff auf Fotos erteilt. Frag nochmals nach dem Hintergrund.</string>
+    <string name="assistant_photos_denied">Ohne Zugriff auf Fotos kann Claude keinen Hintergrund suchen.</string>
+    <string name="assistant_error_connection">Keine Verbindung zu Claude. Prüfe die Internetverbindung.</string>
+    <string name="assistant_error_key">Der API-Schlüssel wurde abgelehnt. Prüfe ihn in den Launcher-Einstellungen.</string>
+    <string name="assistant_error_credit">Das Anthropic-Konto hat kein Guthaben mehr.</string>
+    <string name="assistant_error_busy">Claude ist gerade ausgelastet. Versuch es in einer Minute nochmals.</string>
+    <string name="assistant_error_declined">Claude hat diese Anfrage abgelehnt.</string>
+    <string name="assistant_error_other">Bei der Anfrage ist etwas schiefgegangen.</string>
+    <string name="plan_arrange">Startbildschirm neu ordnen: %1$s</string>
+    <string name="plan_launch">%1$s öffnen</string>
+    <string name="plan_open_settings">Einstellungsseite %1$s öffnen</string>
+    <string name="plan_timer">Timer für %1$s</string>
+    <string name="plan_alarm">Wecker um %1$s</string>
+    <string name="plan_settings">Einstellungen ändern: %1$s</string>
+    <string name="plan_hide">In der App-Liste ausblenden: %1$s</string>
+    <string name="plan_unhide">In der App-Liste wieder zeigen: %1$s</string>
+    <string name="plan_wallpaper">Hintergrund setzen: %1$s</string>
+    <string name="plan_photo_access">Zugriff auf deine Fotos erfragen</string>
+    <string name="plan_rule_remove">Neue Regel, entfernen: %1$s</string>
+    <string name="plan_rule_keep">Neue Regel, immer behalten: %1$s</string>
+    <string name="plan_rule_delete">Regel löschen: %1$s</string>
+    <string name="plan_focus">Fokuszeit %1$s, %2$s, blendet %3$d Apps aus</string>
+    <string name="plan_focus_delete">Fokuszeit %1$s löschen</string>
+    <string name="plan_auto_sort">Neue Apps mit Claude einordnen: %1$s</string>
+    <string name="plan_undo">Letzte Änderung zurücknehmen</string>
+    <string name="on">ein</string>
+    <string name="off">aus</string>
+    <string name="switch_on">Einschalten</string>
+    <string name="switch_off">Ausschalten</string>
+    <string name="save">Speichern</string>
+    <string name="delete">Löschen</string>
+    <string name="every_day">jeden Tag</string>
+    <string-array name="weekdays_short">
+        <item>Mo</item>
+        <item>Di</item>
+        <item>Mi</item>
+        <item>Do</item>
+        <item>Fr</item>
+        <item>Sa</item>
+        <item>So</item>
+    </string-array>
+    <string name="wallpaper_set">Hintergrund gesetzt</string>
+    <string name="wallpaper_failed">Der Hintergrund konnte nicht gesetzt werden</string>
+    <string name="auto_sort_change">Neue Apps eingeordnet: %1$s</string>
+    <string name="auto_sort_into">%1$s in %2$s</string>
+    <string name="auto_sort_done">Neu auf dem Startbildschirm: %1$s</string>
+    <string name="settings_claude_note">Claude läuft über deinen eigenen Anthropic-API-Schlüssel und jede Anfrage wird diesem Konto verrechnet. Alles ist aus, bis du es einschaltest. Vor jeder Änderung siehst du eine Vorschau, und jede Änderung lässt sich zurücknehmen.</string>
+    <string name="settings_api_key">API-Schlüssel</string>
+    <string name="settings_api_key_set">Gespeichert, verschlüsselt auf diesem Telefon</string>
+    <string name="settings_api_key_none">Nicht gesetzt</string>
+    <string name="settings_api_key_text">Erstelle einen Schlüssel auf console.anthropic.com unter API keys und füge ihn hier ein. Er wird verschlüsselt auf diesem Telefon gespeichert, ist nicht Teil der Sicherung und geht nur an Anthropic.</string>
+    <string name="settings_api_key_saved">API-Schlüssel gespeichert</string>
+    <string name="settings_api_key_invalid">Das sieht nicht nach einem Anthropic-API-Schlüssel aus. Er beginnt mit sk-ant-.</string>
+    <string name="settings_claude_bar">Claude-Leiste auf dem Startbildschirm</string>
+    <string name="settings_auto_sort">Neue Apps in einen passenden Ordner legen</string>
+    <string name="settings_history">Änderungen durch Claude</string>
+    <string name="settings_history_none">Claude hat noch nichts geändert.</string>
+    <string name="settings_undo_confirm">Diese Änderung zurücknehmen, samt allem, was danach auf dem Startbildschirm geändert wurde?\n\n%1$s</string>
+    <string name="settings_notifications">Benachrichtigungen</string>
+    <string name="settings_cleanup">Benachrichtigungen aufräumen</string>
+    <string name="settings_cleanup_no_access">Der Zugriff auf Benachrichtigungen fehlt. Tippe hier, um ihn einzurichten.</string>
+    <string name="settings_access_text">Um Benachrichtigungen zu entfernen, braucht Phone Launcher Zugriff auf Benachrichtigungen. Schalte ihn auf der nächsten Seite für Phone Launcher ein.\n\nWenn Android meldet, die Einstellung sei eingeschränkt: Öffne die App-Info, tippe oben rechts auf die drei Punkte und wähle «Eingeschränkte Einstellungen zulassen». Versuch es danach nochmals.</string>
+    <string name="settings_open_access">Zugriff auf Benachrichtigungen</string>
+    <string name="settings_ask_claude">Claude zu Benachrichtigungen ohne Regel fragen</string>
+    <string name="settings_protected_note">Anmeldecodes, Banking-Apps, Anrufe, Musik und alles, was sich nicht wegwischen lässt, wird nie entfernt. Regeln erstellst du, indem du es Claude sagst, zum Beispiel: Entferne alle Temu-Angebote.</string>
+    <string name="settings_rules">Regeln</string>
+    <string name="settings_rules_none">Noch keine Regeln. Sag Claude in der Leiste auf dem Startbildschirm, was entfernt oder behalten werden soll.</string>
+    <string name="settings_rule_delete">Diese Regel löschen?\n\n%1$s</string>
+    <string name="settings_cleaned">In den letzten 24 Stunden entfernt</string>
+    <string name="settings_cleaned_none">In den letzten 24 Stunden wurde nichts entfernt.</string>
+    <string name="cleaned_by_rule">durch eine Regel</string>
+    <string name="cleaned_by_claude">durch Claude</string>
+    <string name="cleaned_by_focus">durch eine Fokuszeit zurückgehalten</string>
+    <string name="settings_focus">Fokuszeiten</string>
+    <string name="settings_focus_none">Noch keine Fokuszeiten. Sag Claude zum Beispiel: Blende Spiele und Instagram werktags von 8 bis 17 Uhr aus.</string>
 </resources>

@@ -38,8 +38,32 @@ class Prefs(context: Context) {
         get() = store.getBoolean(KEY_DRAWER_KEYBOARD, false)
         set(value) = store.edit().putBoolean(KEY_DRAWER_KEYBOARD, value).apply()
 
+    /** The Claude bar on the home screen. Off until the user switches it on. */
+    var assistantEnabled: Boolean
+        get() = store.getBoolean(KEY_ASSISTANT, false)
+        set(value) = store.edit().putBoolean(KEY_ASSISTANT, value).apply()
+
+    /** Newly installed apps go into the folder Claude finds fitting. */
+    var autoSort: Boolean
+        get() = store.getBoolean(KEY_AUTO_SORT, false)
+        set(value) = store.edit().putBoolean(KEY_AUTO_SORT, value).apply()
+
+    /** Notifications are cleaned up by the user's rules. Needs notification access as well. */
+    var cleanupEnabled: Boolean
+        get() = store.getBoolean(KEY_CLEANUP, false)
+        set(value) = store.edit().putBoolean(KEY_CLEANUP, value).apply()
+
+    /** Notifications that no rule covers are shown to Claude, which decides. */
+    var askClaudeAboutUnknown: Boolean
+        get() = store.getBoolean(KEY_ASK_CLAUDE, false)
+        set(value) = store.edit().putBoolean(KEY_ASK_CLAUDE, value).apply()
+
     companion object {
         const val FILE = "settings"
+        const val KEY_ASSISTANT = "assistant_enabled"
+        const val KEY_AUTO_SORT = "auto_sort"
+        const val KEY_CLEANUP = "notification_cleanup"
+        const val KEY_ASK_CLAUDE = "notification_ask_claude"
         const val KEY_ICON_SIZE = "icon_size_dp"
         const val KEY_SHOW_LABELS = "show_labels"
         const val KEY_ICON_PACK = "icon_pack"

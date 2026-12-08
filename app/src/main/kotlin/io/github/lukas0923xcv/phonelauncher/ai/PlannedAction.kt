@@ -1,0 +1,122 @@
+package io.github.lukas0923xcv.phonelauncher.ai
+
+import android.content.Context
+import android.net.Uri
+import io.github.lukas0923xcv.phonelauncher.R
+import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
+import io.github.lukas0923xcv.phonelauncher.model.ArrangementSpec
+import io.github.lukas0923xcv.phonelauncher.notify.FocusTime
+import io.github.lukas0923xcv.phonelauncher.notify.NotificationRule
+
+/**
+ * One thing Claude wants to do. The panel shows [describe] for each in the preview, and nothing
+ * happens before the user taps Apply, except for [instant] actions that only open something.
+ */
+sealed class PlannedAction {
+
+    open val instant: Boolean = false
+
+    abstract fun describe(context: Context): String
+
+    class Arrange(val spec: ArrangementSpec, val summary: String, val refs: Map<String, Assistant.Ref>) : PlannedAction() {
+        override fun describe(context: Context) = context.getString(R.string.plan_arrange, summary)
+    }
+
+    class Launch(val entry: AppEntry) : PlannedAction() {
+        override val instant = true
+        override fun describe(context: Context) = context.getString(R.string.plan_launch, entry.label)
+    }
+
+    class OpenSettings(val page: String, val action: String) : PlannedAction() {
+        override val instant = true
+        override fun describe(context: Context) = context.getString(R.string.plan_open_settings, page)
+    }
+
+    class Timer(val seconds: Int, val label: String?) : PlannedAction() {
+        override fun describe(context: Context): String {
+            val m = seconds / 60
+            val s = seconds % 60
+            val time = if (m >= 60) "%d:%02d:%02d".format(m / 60, m % 60, s) else "%d:%02d".format(m, s)
+            return context.getString(R.string.plan_timer, time) + (label?.let { " ($it)" } ?: "")
+        }
+    }
+
+    class Alarm(val hour: Int, val minute: Int, val label: String?, val days: List<Int>) : PlannedAction() {
+        override fun describe(context: Context) =
+            context.getString(R.string.plan_alarm, "%02d:%02d".format(hour, minute)) + (label?.let { " ($it)" } ?: "")
+    }
+
+    class ChangeSettings(
+        val columns: Int? = null,
+        val rows: Int? = null,
+        val dockSlots: Int? = null,
+        val iconSize: Int? = null,
+        val showLabels: Boolean? = null,
+        /** A package name, "" for the apps' own icons, null for no change. */
+        val iconPack: String? = null,
+        val iconPackLabel: String? = null,
+        val swipeDown: Boolean? = null,
+        val keyboard: Boolean? = null,
+    ) : PlannedAction() {
+        override fun describe(context: Context): String {
+            val parts = ArrayList<String>()
+            columns?.let { parts += context.getString(R.string.settings_columns) + " " + it }
+            rows?.let { parts += context.getString(R.string.settings_rows) + " " + it }
+            dockSlots?.let { parts += context.getString(R.string.settings_dock) + " " + it }
+            iconSize?.let { parts += context.getString(R.string.settings_icon_size) + " " + it }
+            showLabels?.let { parts += context.getString(R.string.settings_labels) + ": " + onOff(context, it) }
+            iconPack?.let {
+                parts += context.getString(R.string.settings_icon_pack) + ": " +
+                    (iconPackLabel ?: context.getString(R.string.settings_icon_pack_default))
+            }
+            swipeDown?.let { parts += context.getString(R.string.settings_swipe_down) + ": " + onOff(context, it) }
+            keyboard?.let { parts += context.getString(R.string.settings_keyboard) + ": " + onOff(context, it) }
+            return context.getString(R.string.plan_settings, parts.joinToString(", "))
+        }
+    }
+
+    class HideApps(val entries: List<AppEntry>, val hidden: Boolean) : PlannedAction() {
+        override fun describe(context: Context) = context.getString(
+            if (hidden) R.string.plan_hide else R.string.plan_unhide,
+            entries.joinToString(", ") { it.label },
+        )
+    }
+
+    class Wallpaper(val uri: Uri, val target: String, val what: String) : PlannedAction() {
+        override fun describe(context: Context) = context.getString(R.string.plan_wallpaper, what)
+    }
+
+    object RequestPhotoAccess : PlannedAction() {
+        override fun describe(context: Context) = context.getString(R.string.plan_photo_access)
+    }
+
+    class AddRule(val rule: NotificationRule) : PlannedAction() {
+        override fun describe(context: Context) = context.getString(
+            if (rule.action == NotificationRule.Action.REMOVE) R.string.plan_rule_remove else R.string.plan_rule_keep,
+            rule.note.ifBlank { listOfNotNull(rule.appLabel, rule.titleContains, rule.textContains).joinToString(", ") },
+        )
+    }
+
+    class DeleteRule(val rule: NotificationRule) : PlannedAction() {
+        override fun describe(context: Context) = context.getString(R.string.plan_rule_delete, rule.note)
+    }
+
+    class SetFocus(val focus: FocusTime, val replaces: Long?) : PlannedAction() {
+        override fun describe(context: Context) =
+            context.getString(R.string.plan_focus, focus.name, focus.describeTime(), focus.packages.size)
+    }
+
+    class DeleteFocus(val focus: FocusTime) : PlannedAction() {
+        override fun describe(context: Context) = context.getString(R.string.plan_focus_delete, focus.name)
+    }
+
+    class SetAutoSort(val on: Boolean) : PlannedAction() {
+        override fun describe(context: Context) = context.getString(R.string.plan_auto_sort, onOff(context, on))
+    }
+
+    object UndoLast : PlannedAction() {
+        override fun describe(context: Context) = context.getString(R.string.plan_undo)
+    }
+
+    protected fun onOff(context: Context, on: Boolean) = context.getString(if (on) R.string.on else R.string.off)
+}

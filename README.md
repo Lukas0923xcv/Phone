@@ -1,6 +1,6 @@
 # Phone Launcher
 
-A home screen (launcher) for Android 8.0 and newer with a classic icon grid, a dock, folders, widgets and icon packs. It is written in Kotlin and uses only what Android itself provides, without third-party libraries.
+A home screen (launcher) for Android 13 and newer with a classic icon grid, a dock, folders, widgets, icon packs and an optional Claude assistant that can rearrange the home screen and clean up notifications. It is written in Kotlin and uses only what Android itself provides, without third-party libraries.
 
 The launcher installs like any other app and stays off until you switch it on. One switch turns it on and off, and it switches itself off when it does not work.
 
@@ -12,12 +12,10 @@ The launcher installs like any other app and stays off until you switch it on. O
 
 Installing changes nothing on the phone. Your current home screen stays the home screen, and Android does not offer Phone Launcher as a home app at all while the switch is off.
 
-On a Samsung phone, Auto Blocker can refuse the installation. If it does, turn it off under Settings > Security and privacy > Auto Blocker, install, and turn it on again. The same applies to every later update.
-
 ## Switch it on
 
 1. Open Phone Launcher and turn on "Use Phone Launcher as home screen".
-2. Android asks which app should be the home app. Choose Phone Launcher and confirm with Set as default. On Android 8 and 9, the page Default apps of Android's settings opens instead. Tap Home app there, choose Phone Launcher and go back. Android 8 remembers this choice: switched off and on again, Phone Launcher is the home screen at once, without the settings page.
+2. Android asks which app should be the home app. Choose Phone Launcher and confirm with Set as default.
 3. The new home screen appears with the question "Keep Phone Launcher?". Tap Keep within 30 seconds. With Switch back, or without an answer, the previous home screen returns.
 
 Switching on changes one Android setting: which app opens when you press the home button. Your apps, your files and the previous home screen with its layout stay as they are.
@@ -61,6 +59,7 @@ The entry that makes an app a home screen (`MAIN` with category `HOME`) sits on 
 - Touch and hold a widget to move it or to change its size.
 - Swipe down for the notifications.
 - Double tap an empty spot to switch the display off. This needs a one-time set-up, described below.
+- Tap the Ask Claude bar above the dock to type a request, or touch and hold it to speak. It appears once Claude is set up, see below.
 
 When another app asks to put a shortcut or a widget on the home screen (a browser's "Add to home screen", for example), Phone Launcher asks before it adds anything.
 
@@ -73,24 +72,76 @@ Touch and hold an empty spot of the home screen and choose Launcher settings.
 | Home screen | Columns (3 to 7), rows (4 to 9), apps in the dock (3 to 7), icon size, app names on or off, icon pack |
 | App list | Open the keyboard together with the list, hidden apps |
 | Gestures | Swipe down for notifications, double tap to lock |
+| Claude | API key, Claude bar on the home screen, sorting new apps into folders, list of Claude's changes with Undo |
+| Notifications | Cleanup on or off, asking Claude about notifications no rule covers, rules, notifications removed in the last 24 hours, focus times |
 | Backup of the arrangement | Save to a file, load from a file, bring back an earlier arrangement |
 
 Icon packs are separate apps. Phone Launcher reads packs in the `appfilter.xml` format that ADW Launcher and Nova Launcher established.
 
 ### Double tap to lock
 
-Android lets an app switch the display off only through an accessibility service, and only from Android 9 on. The service of Phone Launcher does this one thing. It asks for no events and is not allowed to read window content (`app/src/main/res/xml/lock_service.xml`).
+Android lets an app switch the display off only through an accessibility service. The service of Phone Launcher does this one thing. It asks for no events and is not allowed to read window content (`app/src/main/res/xml/lock_service.xml`).
 
 1. In the launcher settings, turn on "Double tap an empty spot to lock" and tap Accessibility settings.
 2. Open Phone Launcher under Installed apps or Downloaded apps and switch it on.
 
-From Android 13 on, Android blocks this setting for apps that were installed from a file and says "Restricted setting". After that message has appeared once, open App info for Phone Launcher, tap the three dots in the top right corner and choose Allow restricted settings. On Samsung phones the entry can be on the App info page itself. Then repeat step 2.
+From Android 13 on, Android blocks this setting for apps that were installed from a file and says "Restricted setting". After that message has appeared once, open App info for Phone Launcher, tap the three dots in the top right corner and choose Allow restricted settings. Then repeat step 2.
 
 Android switches the service off when the app is force-stopped. It then has to be switched on again.
 
+## Claude
+
+Everything in this section is off until you switch it on, and nothing is sent anywhere before that.
+
+### Set-up
+
+1. Create an API key at console.anthropic.com (Settings > API keys). The account needs credit; Claude is paid per request from it.
+2. In the launcher settings under Claude, tap API key and paste the key. It is encrypted with a key from Android's keystore and stored in the app's private storage. It is not part of any backup and is sent only to `api.anthropic.com`.
+3. Turn on "Claude bar on the home screen".
+
+### What the bar does
+
+Requests go to Claude Haiku 5.5. When Haiku judges a request too large, for example a complete reordering of all pages, it hands it to Claude Opus 5.5, and the panel says so. Every request carries a description of the home screen and the list of installed apps, so its size grows with the number of apps. The usage page of the Anthropic Console shows what the requests cost.
+
+Claude can rearrange the home screen (pages, dock, folders, removing icons), open apps and settings pages, set timers and alarms, change the launcher settings, hide apps from the app list, find a wallpaper in your photos, and make notification rules and focus times. Every change first appears as a preview with Apply and Cancel. Opening an app or a settings page happens at once, since it changes nothing.
+
+Each applied change is recorded with the arrangement and settings from before it. The panel offers Undo right after a change, and Launcher settings > Changes by Claude lists the last 20.
+
+Widgets keep their place in any rearrangement. An icon the request does not mention keeps a place too; only icons Claude lists for removal leave the home screen. Claude cannot uninstall apps, delete files or send messages: the app contains no function for any of it.
+
+For a wallpaper, the launcher narrows your photos down on the phone (by date, album and upright format), puts up to 20 of them as small numbered previews on one picture and sends that one picture to Haiku, which picks a number. The chosen photo itself stays on the phone. This needs access to photos, which Android asks for the first time.
+
+"Put new apps into a fitting folder" sends the name of each newly installed app and the names of your folders to Haiku and places the app in the folder it picks, or on the first free spot.
+
+### Notification cleanup
+
+1. In the launcher settings under Notifications, turn on "Clean up notifications".
+2. Android's page for notification access opens. Switch it on for Phone Launcher. On Android 13 and newer, Android may block it as a "Restricted setting" first; open App info for Phone Launcher, tap the three dots in the top right corner, choose Allow restricted settings and try again.
+
+Rules are made by telling Claude in the bar, for example "remove all Temu offers" or "always keep messages from my mother". Keep rules win over remove rules. The rules are checked on the phone and cost nothing.
+
+With "Ask Claude about notifications no rule covers", a notification that matches no rule goes to Haiku with its app, title and text, and Haiku decides between remove and keep, keeping it when in doubt. At most 40 notifications an hour are sent, which bounds the cost.
+
+Never removed, whatever a rule or Claude says: notifications that cannot be swiped away (calls, music, navigation, downloads), notifications with a login code, and notifications from banking and payment apps. Removed notifications stay listed for 24 hours under "Removed in the last 24 hours"; tapping one opens it.
+
+A focus time hides chosen apps on the home screen and in the app list during set hours, and holds back their notifications until it ends.
+
 ## What happens to your data
 
-Phone Launcher asks for two permissions: `QUERY_ALL_PACKAGES`, to list the installed apps, and `EXPAND_STATUS_BAR`, to open the notifications on a swipe down. It has no access to storage, contacts or the internet. The build fails when the APK asks for anything else (`ci/check-permissions.sh`).
+Phone Launcher asks for these permissions:
+
+| Permission | For |
+|---|---|
+| `QUERY_ALL_PACKAGES` | Listing the installed apps |
+| `EXPAND_STATUS_BAR` | Opening the notifications on a swipe down |
+| `INTERNET` | Claude, only when switched on |
+| `READ_MEDIA_IMAGES` | Finding a wallpaper in your photos, asked for on first use |
+| `SET_WALLPAPER` | Setting the wallpaper Claude found |
+| `SET_ALARM` | Timers and alarms through the clock app |
+
+Notification access is not a permission in the manifest; you grant it in Android's settings. The build fails when the APK asks for anything not in this list (`ci/check-permissions.sh`).
+
+What goes to Anthropic while Claude is on: the request you typed or spoke, a description of the home screen (app names, folders, positions, launcher settings, rules and focus times), the photo previews when you ask for a wallpaper, and the notifications described above. Anthropic's terms for API use apply.
 
 The app contains no function that uninstalls apps or deletes files. The layout of your previous home screen belongs to that other app and is out of reach.
 
@@ -100,9 +151,9 @@ What the launcher stores is its own arrangement (`layout.json`) and its settings
 - A file that cannot be read is set aside and the backup is loaded. Nothing is overwritten with an empty home screen.
 - When a save fails, for example because the phone's storage is full, the launcher says so and saves again when you leave the home screen.
 - Before a change of the grid size or a loaded arrangement replaces the current one, the current arrangement is set aside. The newest five are kept, and "Bring back an earlier arrangement" restores one.
-- "Save the arrangement to a file" writes a copy to a place you choose.
+- "Save the arrangement to a file" writes a copy to a place you choose. The notification rules, focus times and Claude switches travel along in the same file, the API key does not.
 
-The arrangement and the settings are open to Android's own backup of app data (`android:allowBackup`), so they are part of the phone's backup when that is switched on in Android's settings. What the safety net remembers about crashes stays out of it (`app/src/main/res/xml/data_extraction_rules.xml`).
+The arrangement and the settings are open to Android's own backup of app data (`android:allowBackup`), so they are part of the phone's backup when that is switched on in Android's settings. What the safety net remembers about crashes, the API key and the list of removed notifications stay out of it (`app/src/main/res/xml/data_extraction_rules.xml`).
 
 Uninstalling Phone Launcher deletes its own arrangement and settings, as with every app, and nothing else. Save the arrangement to a file first if you want it back later. After loading it on a fresh install, widgets need one tap each to be set up again.
 
@@ -114,7 +165,7 @@ This works because every release is signed with the same key and carries a highe
 
 ## Build and signing
 
-Every push to `main` runs the workflow `Build APK` (`.github/workflows/build.yml`). One job runs the unit tests and lint, builds the release APK, checks the permissions it asks for and verifies its signature. Six more jobs run the emulator tests described under Tests. When all of them have passed, about 25 minutes after the push, the last job publishes the APK as release `latest`.
+Every push to `main` runs the workflow `Build APK` (`.github/workflows/build.yml`). One job runs the unit tests and lint, builds the release APK, checks the permissions it asks for and verifies its signature. Four more jobs run the emulator tests described under Tests. When all of them have passed, about 25 minutes after the push, the last job publishes the APK as release `latest`.
 
 When a job fails, nothing is published and the release stays what it was. A job that failed for a reason outside the app, an emulator that did not start for example, can be repeated on the page of the workflow run with Re-run failed jobs.
 
@@ -149,7 +200,7 @@ For a local build, install JDK 17 and the Android SDK with platform 36 and run `
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 67 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format and the search.
+`./gradlew testDebugUnitTest` runs 83 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, and focus times.
 
 `ci/smoke_test.py` drives an Android emulator through `adb` and uses the app with taps, drags and the home button. It has 18 steps.
 
@@ -159,9 +210,9 @@ The other nine are about the home screen: the app list with search and the home 
 
 The app list step also measures three things: the pages, the dock and the app list keep clear of the status bar and the navigation bar, the open app list covers the home screen completely, and the status bar stays readable above it.
 
-GitHub Actions runs the test on every push, on Google's emulator images (`google_apis`, x86_64, Pixel 6 profile): with the debug build on Android 8.0, 10, 13, 14 and 16, and with the release build on Android 14. That release build is signed in its job with a key that is created there and thrown away, and the key takes the same path through base64 as the real one. The screenshots and the device log of every job are attached to the workflow run as artifacts (`smoke-api26` to `smoke-api36` and `smoke-release`).
+GitHub Actions runs the test on every push, on Google's emulator images (`google_apis`, x86_64, Pixel 6 profile): with the debug build on Android 13, 14 and 16, and with the release build on Android 14. That release build is signed in its job with a key that is created there and thrown away, and the key takes the same path through base64 as the real one. The screenshots and the device log of every job are attached to the workflow run as artifacts (`smoke-api33` to `smoke-api36` and `smoke-release`).
 
-Results of 07.12.2026 for commit `6252e10` (workflow run 47814390200), before the two colour measurements were added. Every later commit has its own run on the Actions page of the repository.
+Results of 07.12.2026 for commit `6252e10` (workflow run 47814390200), before the two colour measurements were added and before Android 8.0 and 10 were dropped. Every later commit has its own run on the Actions page of the repository.
 
 | Emulator | Build | Passed | Skipped | Failed |
 |---|---|---|---|---|
@@ -176,8 +227,9 @@ The step skipped on Android 8.0 and 10 is double tap to lock. The test can send 
 
 Not tested as of that date:
 
-- A real phone. The emulators run Google's Android with Pixel Launcher as the previous home screen. Samsung's One UI and Nothing OS bring their own home apps and settings pages.
-- Android 9, 11, 12 and 15.
+- A real phone. The emulators run Google's Android with Pixel Launcher as the previous home screen. Nothing OS brings its own home app and app switcher.
+- Android 15.
+- Anything that talks to Claude. The emulator tests run without an API key, so the bar, the cleanup with Claude, the wallpaper search and the sorting of new apps are untested. Only the parts that run on the phone alone (applying an arrangement, the notification rules, focus times) have unit tests.
 - The German texts and the dark design on a screen. The emulators run in English and in the light design.
 - Icon packs on a device. The reader for `appfilter.xml` has unit tests.
 - Requests from other apps to add a shortcut or a widget.

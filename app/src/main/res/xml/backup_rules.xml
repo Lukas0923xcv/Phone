@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older. The crash guard's memory is tied to this phone and stays out of backups. -->
+<!-- Older Android versions. Same exclusions as data_extraction_rules.xml. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="safety.xml" />
+    <exclude domain="sharedpref" path="secret.xml" />
+    <exclude domain="file" path="claude/cleaned.json" />
 </full-backup-content>

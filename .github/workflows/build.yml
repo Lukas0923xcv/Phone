@@ -88,8 +88,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Android 8.0, 10, 13, 14 and 16.
-        api-level: [26, 29, 33, 34, 36]
+        # Android 13, 14 and 16.
+        api-level: [33, 34, 36]
 
     steps:
       - name: Checkout repository

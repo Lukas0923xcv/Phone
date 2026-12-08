@@ -32,6 +32,7 @@ import io.github.lukas0923xcv.phonelauncher.ui.SystemBars
 import io.github.lukas0923xcv.phonelauncher.ui.dp
 import io.github.lukas0923xcv.phonelauncher.ui.isNightMode
 import io.github.lukas0923xcv.phonelauncher.ui.stepperRow
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.text.DateFormat
@@ -46,6 +47,7 @@ class SettingsActivity : Activity() {
     private lateinit var doubleTapSwitch: Switch
     private lateinit var lockStatus: TextView
     private lateinit var previousButton: Button
+    private val claude = ClaudeSettings(this)
 
     /** True while the screen sets a switch itself, so that this does not count as a tap. */
     private var refreshing = false
@@ -136,6 +138,8 @@ class SettingsActivity : Activity() {
         }
         column.addView(lockStatus)
 
+        claude.build(column)
+
         column.addView(header(R.string.settings_backup))
         column.addView(actionButton(R.string.settings_export) { startExport() })
         column.addView(actionButton(R.string.settings_import) { startImport() })
@@ -187,9 +191,22 @@ class SettingsActivity : Activity() {
         }
 
         previousButton.visibility = if (app.layouts.store.previous().isEmpty()) View.GONE else View.VISIBLE
+        claude.refresh()
     }
 
-    private fun header(textRes: Int): TextView = TextView(this).apply {
+    fun setQuietly(switch: Switch, checked: Boolean) {
+        refreshing = true
+        switch.isChecked = checked
+        refreshing = false
+    }
+
+    fun note(textRes: Int): TextView = TextView(this).apply {
+        setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Small)
+        setText(textRes)
+        setPadding(0, dp(4), 0, dp(8))
+    }
+
+    fun header(textRes: Int): TextView = TextView(this).apply {
         setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Small)
         setText(textRes)
         setTypeface(typeface, Typeface.BOLD)
@@ -197,7 +214,7 @@ class SettingsActivity : Activity() {
         setPadding(0, dp(28), 0, dp(4))
     }
 
-    private fun switchRow(textRes: Int, checked: Boolean, onChange: (Boolean) -> Unit): Switch = Switch(this).apply {
+    fun switchRow(textRes: Int, checked: Boolean, onChange: (Boolean) -> Unit): Switch = Switch(this).apply {
         setText(textRes)
         setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Medium)
         minHeight = dp(56)
@@ -207,7 +224,7 @@ class SettingsActivity : Activity() {
     }
 
     /** Adds a row with a title and its current value underneath. Returns the view that shows the value. */
-    private fun valueRow(parent: LinearLayout, titleRes: Int, onClick: () -> Unit): TextView {
+    fun valueRow(parent: LinearLayout, titleRes: Int, onClick: () -> Unit): TextView {
         val value = TextView(this)
         value.setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Small)
         val title = TextView(this)
@@ -246,7 +263,7 @@ class SettingsActivity : Activity() {
         Toast.makeText(this, textRes, Toast.LENGTH_SHORT).show()
     }
 
-    private fun open(intent: Intent) {
+    fun open(intent: Intent) {
         try {
             startActivity(intent)
         } catch (e: Exception) {
@@ -379,7 +396,8 @@ class SettingsActivity : Activity() {
     }
 
     private fun export(uri: Uri) {
-        val json = LayoutJson.encode(app.layouts.layout)
+        // The rules and focus times travel along. The API key never leaves the phone this way.
+        val json = JSONObject(LayoutJson.encode(app.layouts.layout)).put(EXTRAS, claude.exportExtras()).toString(2)
         val written = try {
             // "wt" empties an existing file first, so no tail of a longer old version stays behind.
             contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray(Charsets.UTF_8)) } != null
@@ -390,16 +408,26 @@ class SettingsActivity : Activity() {
     }
 
     private fun import(uri: Uri) {
-        val imported = try {
-            contentResolver.openInputStream(uri)?.use { readLimited(it) }?.let { LayoutJson.decode(it) }
+        val text = try {
+            contentResolver.openInputStream(uri)?.use { readLimited(it) }
         } catch (e: Exception) {
             null
         }
-        if (imported == null) {
+        val imported = try {
+            text?.let { LayoutJson.decode(it) }
+        } catch (e: Exception) {
+            null
+        }
+        if (text == null || imported == null) {
             toast(R.string.import_failed)
             return
         }
-        confirmReplace(imported)
+        val extras = try {
+            JSONObject(text).optJSONObject(EXTRAS)
+        } catch (e: Exception) {
+            null
+        }
+        confirmReplace(imported, extras)
     }
 
     /** Reads the text of a file, or null when it is far too large to be an arrangement. */
@@ -437,7 +465,7 @@ class SettingsActivity : Activity() {
             .show()
     }
 
-    private fun confirmReplace(replacement: HomeLayout) {
+    private fun confirmReplace(replacement: HomeLayout, extras: JSONObject? = null) {
         AlertDialog.Builder(this)
             .setTitle(R.string.import_title)
             .setMessage(R.string.import_message)
@@ -445,6 +473,7 @@ class SettingsActivity : Activity() {
                 app.layouts.keepPrevious()
                 app.layouts.replaceWith(replacement)
                 keepShortcutsPinned()
+                extras?.let { claude.importExtras(it) }
                 app.layouts.notifyChangedElsewhere()
                 // The grid may have changed with the arrangement, so the rows are built again.
                 setContentView(buildContent())
@@ -480,5 +509,6 @@ class SettingsActivity : Activity() {
         const val EXPORT_NAME = "phone-launcher-arrangement.json"
         const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
         const val ICON_SIZE_STEP = 4
+        const val EXTRAS = "claude"
     }
 }

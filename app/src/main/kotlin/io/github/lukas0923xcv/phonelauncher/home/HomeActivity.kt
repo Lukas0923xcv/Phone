@@ -38,6 +38,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import io.github.lukas0923xcv.phonelauncher.LauncherApp
 import io.github.lukas0923xcv.phonelauncher.R
+import io.github.lukas0923xcv.phonelauncher.ai.AssistantPanel
 import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
 import io.github.lukas0923xcv.phonelauncher.apps.AppRepository
 import io.github.lukas0923xcv.phonelauncher.apps.ShortcutAccess
@@ -50,6 +51,7 @@ import io.github.lukas0923xcv.phonelauncher.model.HomeItem
 import io.github.lukas0923xcv.phonelauncher.model.HomeLayout
 import io.github.lukas0923xcv.phonelauncher.model.ShortcutItem
 import io.github.lukas0923xcv.phonelauncher.model.WidgetItem
+import io.github.lukas0923xcv.phonelauncher.notify.CleanupService
 import io.github.lukas0923xcv.phonelauncher.safety.CrashGuard
 import io.github.lukas0923xcv.phonelauncher.safety.HomeSwitch
 import io.github.lukas0923xcv.phonelauncher.safety.KeepOrRevert
@@ -60,6 +62,7 @@ import io.github.lukas0923xcv.phonelauncher.ui.PlainEditText
 import io.github.lukas0923xcv.phonelauncher.ui.SystemBars
 import io.github.lukas0923xcv.phonelauncher.ui.dp
 import io.github.lukas0923xcv.phonelauncher.ui.isNightMode
+import io.github.lukas0923xcv.phonelauncher.ui.roundedBackground
 import io.github.lukas0923xcv.phonelauncher.ui.stepperRow
 import io.github.lukas0923xcv.phonelauncher.widgets.WidgetController
 import io.github.lukas0923xcv.phonelauncher.widgets.WidgetHostView
@@ -98,6 +101,9 @@ class HomeActivity :
     private lateinit var widgets: WidgetController
     private lateinit var shortcuts: ShortcutAccess
     private lateinit var keepOrRevert: KeepOrRevert
+    private lateinit var assistantBar: TextView
+    private lateinit var assistantPanel: AssistantPanel
+    private lateinit var assistant: AssistantController
 
     private val handler = Handler(Looper.getMainLooper())
     private val bars = Rect()
@@ -109,6 +115,18 @@ class HomeActivity :
     private var rebindAfterDrag = false
     private var backCallback: Any? = null
 
+    /** Set right before a screen of this launcher opens on top, so the home screen stays visible behind it. */
+    private var ownOverlayOpening = false
+
+    /** Apps that an active focus time hides, by package name. */
+    private var hiddenByFocus: Set<String> = emptySet()
+
+    /** New apps waiting for the app list to contain them, as package name and user. */
+    private val addedPackages = HashSet<Pair<String, Long>>()
+
+    private val claudeListener: () -> Unit = { focusChanged() }
+    private val focusTick = Runnable { focusChanged() }
+
     private lateinit var homeStyle: IconStyle
     private lateinit var dockStyle: IconStyle
     private lateinit var panelStyle: IconStyle
@@ -117,6 +135,7 @@ class HomeActivity :
         when (key) {
             Prefs.KEY_ICON_SIZE, Prefs.KEY_ICON_PACK, Prefs.KEY_SHOW_LABELS -> restyle()
             Prefs.KEY_HIDDEN -> refreshDrawerApps()
+            Prefs.KEY_ASSISTANT -> updateAssistantBar()
         }
     }
 
@@ -162,6 +181,7 @@ class HomeActivity :
 
         app.prefs.store.registerOnSharedPreferenceChangeListener(prefsListener)
         app.layouts.onChangedElsewhere = { restyle() }
+        app.claude.listeners.add(claudeListener)
         registerBackHandling()
 
         // The start counts as good once a frame was drawn and a second has passed without a crash.
@@ -182,20 +202,51 @@ class HomeActivity :
             return
         }
         widgets.start()
+        // The app switcher can make this screen visible without resuming it. Only onResume shows the icons.
+        dragLayer.animate().cancel()
+        dragLayer.alpha = 0f
     }
 
     override fun onResume() {
         super.onResume()
         if (!ready) return
+        showContent()
         keepOrRevert.onResume()
         val wasDark = darkText
         readWallpaperTone()
         if (wasDark != darkText) restyle()
+        // The API key is set in the settings screen, which does not tell this screen.
+        updateAssistantBar()
+        focusChanged()
     }
 
     override fun onPause() {
-        if (ready) keepOrRevert.onPause()
+        if (ready) {
+            keepOrRevert.onPause()
+            hideContentUnderCover()
+        }
         super.onPause()
+    }
+
+    /**
+     * On the Nothing phone the app switcher is a see-through screen of the system launcher. It lies
+     * on top of this one, which stays visible underneath, so the icons and the dock showed through
+     * the app cards. The system launcher hides its own icons when its switcher opens, and this does
+     * the same whenever another screen comes on top. Over an app that opens, the fade is not seen.
+     */
+    private fun hideContentUnderCover() {
+        if (ownOverlayOpening) {
+            ownOverlayOpening = false
+            return
+        }
+        dragLayer.animate().cancel()
+        dragLayer.animate().alpha(0f).setDuration(120).start()
+    }
+
+    private fun showContent() {
+        ownOverlayOpening = false
+        dragLayer.animate().cancel()
+        if (dragLayer.alpha < 1f) dragLayer.animate().alpha(1f).setDuration(120).start()
     }
 
     override fun onStop() {
@@ -214,6 +265,8 @@ class HomeActivity :
             // An orderly end, for example a rotation right after the start, is not a failed start.
             CrashGuard.onHomeDrawn(this)
             handler.removeCallbacksAndMessages(null)
+            assistant.destroy()
+            app.claude.listeners.remove(claudeListener)
             app.apps.removeListener(this)
             app.prefs.store.unregisterOnSharedPreferenceChangeListener(prefsListener)
             app.layouts.onChangedElsewhere = null
@@ -242,12 +295,19 @@ class HomeActivity :
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         if (!ready) return
+        if (assistant.onActivityResult(requestCode, resultCode, data)) return
         if (widgets.onActivityResult(requestCode, resultCode)) return
         if (requestCode == REQUEST_PICK_WIDGET && resultCode == RESULT_OK && data != null) {
             @Suppress("DEPRECATION")
             val provider = data.getParcelableExtra<ComponentName>(WidgetPickerActivity.EXTRA_PROVIDER) ?: return
             widgets.add(provider, data.getLongExtra(WidgetPickerActivity.EXTRA_USER_SERIAL, 0))
         }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (!ready) return
+        assistant.onPermissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
     }
 
     private fun leaveToOtherHome() {
@@ -298,6 +358,24 @@ class HomeActivity :
         hotseat = CellLayout(this)
         dragLayer.addView(hotseat, FrameLayout.LayoutParams(MATCH_PARENT, dp(80), Gravity.BOTTOM))
 
+        assistantBar = TextView(this).apply {
+            setText(R.string.assistant_bar)
+            gravity = Gravity.CENTER_VERTICAL
+            textSize = 15f
+            setTextColor(getColor(R.color.on_surface_dim))
+            background = roundedBackground(getColor(R.color.surface), dp(22).toFloat())
+            setPadding(dp(18), 0, dp(18), 0)
+            elevation = dp(2).toFloat()
+            setOnClickListener { assistant.open(showKeyboard = true) }
+            setOnLongClickListener {
+                assistant.open(showKeyboard = false)
+                assistant.onAssistantMic()
+                true
+            }
+            visibility = View.GONE
+        }
+        dragLayer.addView(assistantBar, FrameLayout.LayoutParams(MATCH_PARENT, dp(44), Gravity.BOTTOM))
+
         undoBar = UndoBar(this)
         dragLayer.addView(undoBar, FrameLayout.LayoutParams(MATCH_PARENT, dp(52), Gravity.BOTTOM))
 
@@ -314,24 +392,46 @@ class HomeActivity :
 
         itemPopup = ItemPopup(this)
         dragLayer.addView(itemPopup, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+
+        assistantPanel = AssistantPanel(this)
+        dragLayer.addView(assistantPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        assistant = AssistantController(
+            this, app, assistantPanel,
+            beforeOwnOverlay = { ownOverlayOpening = true },
+            onLayoutChanged = { restyle() },
+        )
+    }
+
+    /** The Claude bar shows once it is switched on in the settings and an API key is stored. */
+    private fun updateAssistantBar() {
+        val show = assistant.isAvailable
+        if (show == (assistantBar.visibility == View.VISIBLE)) return
+        assistantBar.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show && assistant.isOpen) assistant.close()
+        applyInsets()
     }
 
     private fun applyInsets() {
         val dockHeight = app.icons.iconSizePx + dp(28)
         val indicatorHeight = dp(18)
+        val barSpace = if (assistantBar.visibility == View.VISIBLE) dp(44) + dp(8) else 0
         (workspace.layoutParams as FrameLayout.LayoutParams).setMargins(
-            bars.left, bars.top + dp(4), bars.right, bars.bottom + dockHeight + indicatorHeight + dp(6),
+            bars.left, bars.top + dp(4), bars.right, bars.bottom + dockHeight + barSpace + indicatorHeight + dp(6),
         )
         (indicator.layoutParams as FrameLayout.LayoutParams).apply {
             height = indicatorHeight
-            bottomMargin = bars.bottom + dockHeight + dp(6)
+            bottomMargin = bars.bottom + dockHeight + barSpace + dp(6)
         }
+        (assistantBar.layoutParams as FrameLayout.LayoutParams).setMargins(
+            bars.left + dp(24), 0, bars.right + dp(24), bars.bottom + dockHeight + dp(10),
+        )
+        assistantPanel.applyInsets(bars, keyboard)
         (hotseat.layoutParams as FrameLayout.LayoutParams).apply {
             height = dockHeight
             setMargins(bars.left + dp(8), 0, bars.right + dp(8), bars.bottom + dp(6))
         }
         (undoBar.layoutParams as FrameLayout.LayoutParams).setMargins(
-            bars.left + dp(16), 0, bars.right + dp(16), bars.bottom + dockHeight + dp(28),
+            bars.left + dp(16), 0, bars.right + dp(16), bars.bottom + dockHeight + barSpace + dp(28),
         )
         (dropBar.layoutParams as FrameLayout.LayoutParams).topMargin = bars.top + dp(8)
         folderPopup.setPadding(bars.left + dp(16), bars.top + dp(16), bars.right + dp(16), bars.bottom + dp(16))
@@ -420,6 +520,7 @@ class HomeActivity :
 
         val liveWidgets = HashSet<Int>()
         for (item in layout.items) {
+            if (isHiddenByFocus(item)) continue
             // An imported arrangement can name one widget id twice. Only the first item gets the widget.
             val view = if (item is WidgetItem && !liveWidgets.add(item.appWidgetId)) {
                 widgetPlaceholderFor(item)
@@ -887,8 +988,33 @@ class HomeActivity :
 
     private fun refreshDrawerApps() {
         val hidden = app.prefs.hiddenApps
-        drawer.setApps(app.apps.apps.filter { it.key !in hidden })
+        drawer.setApps(app.apps.apps.filter { it.key !in hidden && it.component.packageName !in hiddenByFocus })
     }
+
+    /**
+     * Focus times hide their apps on the home screen and in the app list while they run. Checked
+     * again at the next start or end of one.
+     */
+    private fun focusChanged() {
+        if (!ready) return
+        handler.removeCallbacks(focusTick)
+        val list = app.claude.focusTimes()
+        val now = CleanupService.hiddenByFocus(list)
+        if (now != hiddenByFocus) {
+            hiddenByFocus = now
+            refreshDrawerApps()
+            bindLayout()
+            reopenFolderIfShowing()
+        }
+        CleanupService.minutesToNextFocusChange(list)?.let { minutes ->
+            // A few seconds late, so the new minute has begun when the check runs.
+            val second = (System.currentTimeMillis() / 1000) % 60
+            handler.postDelayed(focusTick, (minutes * 60 - second + 2) * 1000L)
+        }
+    }
+
+    private fun isHiddenByFocus(item: HomeItem): Boolean =
+        hiddenByFocus.isNotEmpty() && item is AppItem && item.packageName in hiddenByFocus
 
     private fun takeAppList() {
         if (app.layouts.isFresh) fillDockOnFirstRun()
@@ -899,6 +1025,15 @@ class HomeActivity :
         takeAppList()
         bindLayout()
         reopenFolderIfShowing()
+        if (addedPackages.isNotEmpty()) {
+            val added = app.apps.apps.filter { (it.component.packageName to it.userSerial) in addedPackages }
+            addedPackages.clear()
+            assistant.sortNewApps(added)
+        }
+    }
+
+    override fun onPackageAdded(packageName: String, userSerial: Long) {
+        if (app.prefs.autoSort) addedPackages += packageName to userSerial
     }
 
     override fun onPackageChanged(packageName: String) {
@@ -981,7 +1116,7 @@ class HomeActivity :
     // Gestures
 
     override fun canSwipeFrom(x: Float, y: Float): Boolean {
-        if (drawer.isOpen || folderPopup.isOpen || itemPopup.isShowing || drag.isDragging) return false
+        if (drawer.isOpen || folderPopup.isOpen || itemPopup.isShowing || drag.isDragging || assistant.isOpen) return false
         // A swipe that starts on a widget belongs to the widget, which may be a list that scrolls.
         val overPages = y >= workspace.top && y < workspace.bottom
         return !(overPages && workspace.itemViewAt(x - workspace.left, y - workspace.top) is WidgetHostView)
@@ -1054,6 +1189,10 @@ class HomeActivity :
     /** Closes whatever is open on top of the home screen. Returns true when something was closed. */
     private fun closeOverlays(): Boolean {
         var closed = false
+        if (assistant.isOpen) {
+            assistant.close()
+            closed = true
+        }
         if (itemPopup.isShowing) {
             itemPopup.dismiss()
             closed = true

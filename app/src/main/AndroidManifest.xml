@@ -8,6 +8,14 @@
         tools:ignore="QueryAllPackagesPermission" />
     <!-- Swipe down on the home screen opens the notifications. -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- Claude: only used once the user has switched a Claude feature on and entered an API key. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Claude can change the wallpaper to a photo the user described. -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <!-- Asked for at runtime, the first time Claude looks for a wallpaper photo. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- Claude can set timers and alarms in the clock app. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <application
         android:name=".LauncherApp"
@@ -28,6 +36,7 @@
         -->
         <activity
             android:name=".safety.SwitchActivity"
+            android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
@@ -38,12 +47,14 @@
 
         <activity
             android:name=".settings.SettingsActivity"
+            android:excludeFromRecents="true"
             android:exported="false"
             android:label="@string/open_launcher_settings"
             android:launchMode="singleTop" />
 
         <activity
             android:name=".widgets.WidgetPickerActivity"
+            android:excludeFromRecents="true"
             android:exported="false"
             android:label="@string/widgets" />
 
@@ -92,6 +103,20 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+
+        <!--
+            Notification cleanup. Off until the user grants notification access in Android's
+            settings and switches the cleanup on in the launcher settings.
+        -->
+        <service
+            android:name=".notify.CleanupService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <!-- The switch as a Quick Settings tile. -->
         <service

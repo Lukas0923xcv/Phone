@@ -25,7 +25,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.lukas0923xcv.phonelauncher"
-        minSdk = 26
+        minSdk = 33
         targetSdk = 36
         versionCode = commitCount
         versionName = "1.0.$commitCount"

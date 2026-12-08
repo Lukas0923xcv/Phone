@@ -1,0 +1,164 @@
+package io.github.lukas0923xcv.phonelauncher.ai
+
+import android.content.Context
+import io.github.lukas0923xcv.phonelauncher.notify.FocusTime
+import io.github.lukas0923xcv.phonelauncher.notify.NotificationRule
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * What the Claude features keep on the phone: the notification rules, the focus times, the list
+ * of cleaned-up notifications and the history of changes Claude made. Each is a small JSON file in
+ * the app's private storage. Called from the main thread and from the notification service.
+ */
+class ClaudeData(context: Context) {
+
+    private val dir = File(context.applicationContext.filesDir, "claude")
+    private val rulesFile = File(dir, "rules.json")
+    private val focusFile = File(dir, "focus.json")
+    private val cleanedFile = File(dir, "cleaned.json")
+    private val historyFile = File(dir, "history.json")
+
+    /** Called on the main thread after rules or focus times changed. */
+    val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+    // Notification rules
+
+    @Synchronized
+    fun rules(): List<NotificationRule> = NotificationRule.listFromJson(readArray(rulesFile))
+
+    @Synchronized
+    fun setRules(rules: List<NotificationRule>) {
+        writeArray(rulesFile, NotificationRule.listToJson(rules))
+        changed()
+    }
+
+    @Synchronized
+    fun nextId(): Long = System.currentTimeMillis()
+
+    // Focus times
+
+    @Synchronized
+    fun focusTimes(): List<FocusTime> = FocusTime.listFromJson(readArray(focusFile))
+
+    @Synchronized
+    fun setFocusTimes(list: List<FocusTime>) {
+        writeArray(focusFile, FocusTime.listToJson(list))
+        changed()
+    }
+
+    // Cleaned-up notifications, kept for 24 hours
+
+    class Cleaned(
+        val time: Long,
+        val key: String,
+        val packageName: String,
+        val appLabel: String,
+        val title: String,
+        val text: String,
+        /** "rule", "claude" or "focus". */
+        val reason: String,
+    )
+
+    @Synchronized
+    fun cleaned(now: Long = System.currentTimeMillis()): List<Cleaned> {
+        val array = readArray(cleanedFile) ?: return emptyList()
+        return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+            .map {
+                Cleaned(
+                    it.optLong("time"), it.optString("key"), it.optString("package"), it.optString("app"),
+                    it.optString("title"), it.optString("text"), it.optString("reason"),
+                )
+            }
+            .filter { now - it.time < DAY_MS }
+            .sortedByDescending { it.time }
+    }
+
+    @Synchronized
+    fun addCleaned(entry: Cleaned) {
+        val kept = (listOf(entry) + cleaned()).take(MAX_CLEANED)
+        val array = JSONArray()
+        for (c in kept) {
+            array.put(
+                JSONObject().put("time", c.time).put("key", c.key).put("package", c.packageName).put("app", c.appLabel)
+                    .put("title", c.title).put("text", c.text).put("reason", c.reason),
+            )
+        }
+        writeArray(cleanedFile, array)
+    }
+
+    // History of changes Claude made, each with what it takes to undo it
+
+    class Change(val time: Long, val description: String, val layoutBefore: String, val settingsBefore: JSONObject)
+
+    @Synchronized
+    fun history(): List<Change> {
+        val array = readArray(historyFile) ?: return emptyList()
+        return (0 until array.length()).mapNotNull { array.optJSONObject(it) }.map {
+            Change(
+                it.optLong("time"), it.optString("description"), it.optString("layout"),
+                it.optJSONObject("settings") ?: JSONObject(),
+            )
+        }.sortedByDescending { it.time }
+    }
+
+    @Synchronized
+    fun addChange(change: Change) {
+        val kept = (listOf(change) + history()).take(MAX_HISTORY)
+        val array = JSONArray()
+        for (c in kept) {
+            array.put(
+                JSONObject().put("time", c.time).put("description", c.description).put("layout", c.layoutBefore)
+                    .put("settings", c.settingsBefore),
+            )
+        }
+        writeArray(historyFile, array)
+    }
+
+    @Synchronized
+    fun removeChange(time: Long) {
+        val kept = history().filter { it.time != time }
+        val array = JSONArray()
+        for (c in kept) {
+            array.put(
+                JSONObject().put("time", c.time).put("description", c.description).put("layout", c.layoutBefore)
+                    .put("settings", c.settingsBefore),
+            )
+        }
+        writeArray(historyFile, array)
+    }
+
+    // Files
+
+    private fun readArray(file: File): JSONArray? = try {
+        if (file.exists()) JSONArray(file.readText(Charsets.UTF_8)) else null
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun writeArray(file: File, array: JSONArray) {
+        try {
+            dir.mkdirs()
+            val temp = File(dir, file.name + ".tmp")
+            temp.writeText(array.toString(), Charsets.UTF_8)
+            if (!temp.renameTo(file)) {
+                file.delete()
+                temp.renameTo(file)
+            }
+        } catch (e: Exception) {
+            // A full storage loses this one entry. The launcher itself keeps working.
+        }
+    }
+
+    private fun changed() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post { listeners.forEach { it() } }
+    }
+
+    companion object {
+        const val DAY_MS = 24 * 60 * 60 * 1000L
+        const val MAX_CLEANED = 400
+        const val MAX_HISTORY = 20
+    }
+}

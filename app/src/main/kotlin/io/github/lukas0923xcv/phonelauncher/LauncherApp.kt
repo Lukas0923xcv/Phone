@@ -2,6 +2,8 @@ package io.github.lukas0923xcv.phonelauncher
 
 import android.app.Application
 import android.content.Context
+import io.github.lukas0923xcv.phonelauncher.ai.ApiKeyStore
+import io.github.lukas0923xcv.phonelauncher.ai.ClaudeData
 import io.github.lukas0923xcv.phonelauncher.apps.AppRepository
 import io.github.lukas0923xcv.phonelauncher.apps.IconCache
 import io.github.lukas0923xcv.phonelauncher.model.LayoutRepository
@@ -14,6 +16,8 @@ class LauncherApp : Application() {
     val apps: AppRepository by lazy { AppRepository(this) }
     val icons: IconCache by lazy { IconCache(this) }
     val layouts: LayoutRepository by lazy { LayoutRepository(this) }
+    val claude: ClaudeData by lazy { ClaudeData(this) }
+    val apiKey: ApiKeyStore by lazy { ApiKeyStore(this) }
 
     override fun onCreate() {
         super.onCreate()

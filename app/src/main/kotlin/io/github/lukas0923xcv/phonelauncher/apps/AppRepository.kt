@@ -27,6 +27,9 @@ class AppRepository(context: Context) {
         fun onAppsChanged()
         fun onPackageRemoved(packageName: String, userSerial: Long) {}
         fun onPackageChanged(packageName: String) {}
+
+        /** A new app was installed. It is in [apps] by the next [onAppsChanged]. */
+        fun onPackageAdded(packageName: String, userSerial: Long) {}
     }
 
     private val context = context.applicationContext
@@ -55,7 +58,11 @@ class AppRepository(context: Context) {
             reload()
         }
 
-        override fun onPackageAdded(packageName: String, user: UserHandle) = reload()
+        override fun onPackageAdded(packageName: String, user: UserHandle) {
+            val serial = serialOf(user)
+            for (listener in listeners) listener.onPackageAdded(packageName, serial)
+            reload()
+        }
 
         override fun onPackageChanged(packageName: String, user: UserHandle) {
             // An update may bring a new icon.
