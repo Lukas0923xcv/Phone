@@ -52,6 +52,8 @@ DRAG_HOLD = 1.2
 # How often one drag is tried, and how many repeats a whole run may need before it fails.
 DRAG_TRIES = 3
 MAX_DRAG_REPEATS = 3
+# How long each try at swiping a notification away takes, in milliseconds.
+NOTIFICATION_SWIPE_MILLIS = (1500, 2500, 3500, 4500)
 
 # The emulator counts as busy while more than this many processes want a processor at once,
 # averaged over the last minute.
@@ -321,6 +323,8 @@ class Device:
         self.motion_events = False
         # Drags that had to be done again because the long press at their start came late.
         self.drag_repeats = 0
+        # Swipes on a notification that left it where it was.
+        self.swipe_repeats = 0
         self.log_lines = []
         # How often Android has reported each app as not responding.
         self.not_responding = {}
@@ -1110,9 +1114,16 @@ class Device:
         return start >= 0 and "notify.CleanupService" in out[start:start + 2500]
 
     def swipe_notification_away(self, tag, title):
-        """Swipes a notification out of the shade, as a person does who does not want it."""
+        """Swipes a notification out of the shade, as a person does who does not want it.
+
+        Android removes a row that was let go more than about half its width from where it lay,
+        or that was still moving fast. On a slow emulator a quick swipe arrives as two or three
+        points: the row has then moved too little, its speed cannot be told, and it springs back.
+        So the swipe is slow enough for the row to follow the finger all the way, and slower
+        again each time it did nothing.
+        """
         seen = ""
-        for attempt in range(4):
+        for attempt, millis in enumerate(NOTIFICATION_SWIPE_MILLIS):
             if f"|{tag}|" not in self.active_notifications():
                 return
             self.sh("cmd statusbar expand-notifications")
@@ -1121,16 +1132,17 @@ class Device:
             seen = self.texts(nodes)
             node = next((n for n in nodes if n.text == title and n.pkg != APP_ID), None)
             if node is None:
+                self.log(f"the notification '{title}' is not in the shade yet (try {attempt + 1})")
                 self.sh("cmd statusbar collapse")
                 time.sleep(1)
                 continue
             y = node.center()[1]
-            # Most of the width, alternating sides: a short swipe only moves the row and lets it spring back.
+            # Most of the width, alternating sides. Not from the very edge, where a swipe means "back".
             if attempt % 2 == 0:
                 start, end = int(self.width * 0.12), self.width - 5
             else:
                 start, end = int(self.width * 0.88), 5
-            self.sh(f"input swipe {start} {y} {end} {y} 300")
+            self.sh(f"input swipe {start} {y} {end} {y} {millis}")
             # The row first slides out, and only then Android takes the notification away. Closing
             # the shade before that would put it back.
             gone = False
@@ -1142,7 +1154,11 @@ class Device:
             self.sh("cmd statusbar collapse")
             time.sleep(1)
             if gone:
+                if attempt:
+                    self.swipe_repeats += attempt
+                    self.log(f"the notification '{title}' went at swipe {attempt + 1}, over {millis} ms")
                 return
+            self.log(f"a swipe over {millis} ms left the notification '{title}' where it was")
         raise Failed(f"the notification '{title}' could not be swiped away. In the shade: {seen[:400]}")
 
 
@@ -2713,9 +2729,12 @@ def main():
     not_run = [name for name, _, _ in steps[len(results):]]
     for name in not_run:
         summary.append(f"NOT RUN  {name}")
-    if d.drag_repeats:
+    if d.drag_repeats or d.swipe_repeats:
         summary.append("")
+    if d.drag_repeats:
         summary.append(f"{d.drag_repeats} drag(s) had to be done again because the long press came late")
+    if d.swipe_repeats:
+        summary.append(f"{d.swipe_repeats} swipe(s) on a notification left it where it was and had to be done again")
     text = "\n".join(summary)
     print("\n===== SUMMARY =====\n" + text, flush=True)
     with open(os.path.join(out_dir, "summary.txt"), "w") as handle:

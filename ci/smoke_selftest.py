@@ -552,9 +552,12 @@ SHELL = "com.android.shell"
 
 class Shade(smoke.Device):
     """A notification shade. lose: swipes that do nothing. slow: seconds Android takes to remove after a swipe."""
-    def __init__(self, lose=0, slow=0, stuck=False, late_shade=0, gone_by_itself=False):
+    def __init__(self, lose=0, slow=0, stuck=False, late_shade=0, gone_by_itself=False, needs_millis=0):
         super().__init__("/nonexistent")
         self.lose = lose
+        # A phone so slow that a swipe shorter than this arrives as too few points to count.
+        self.needs_millis = needs_millis
+        self.millis = []
         self.slow = slow
         self.stuck = stuck
         self.late_shade = late_shade
@@ -586,10 +589,13 @@ class Shade(smoke.Device):
         elif command == "cmd notification list":
             return "0|com.android.shell|2020|smoke_tag|2000\n" if self.showing else ""
         elif command.startswith("input swipe "):
-            x1, y1, x2, y2, _ = [int(v) for v in command.split()[2:]]
+            x1, y1, x2, y2, millis = [int(v) for v in command.split()[2:]]
             self.swipes.append((x1, x2))
+            self.millis.append(millis)
             assert y1 == y2 == 610, command
-            far_enough = abs(x2 - x1) >= self.width * 0.6
+            # Not from the edge of the screen, where a swipe means "back" with gesture navigation.
+            assert 60 < x1 < self.width - 60, command
+            far_enough = abs(x2 - x1) >= self.width * 0.6 and millis >= self.needs_millis
             if self.expanded and self.showing and not self.stuck and far_enough:
                 if self.lose > 0:
                     self.lose -= 1
@@ -649,6 +655,20 @@ assert [start < end for start, end in shade.swipes] == [True, False, True, False
 shade = Shade(lose=3)
 shade.swipe_notification_away("smoke_tag", "Weekly digest")
 assert not shade.showing and len(shade.swipes) == 4
+assert shade.swipe_repeats == 3 and any("went at swipe 4" in line for line in shade.events), shade.events
+
+# Every swipe is slow enough for the row to follow the finger, and each one slower than the one before.
+assert shade.millis == list(smoke.NOTIFICATION_SWIPE_MILLIS) and shade.millis == sorted(set(shade.millis)), shade.millis
+assert shade.millis[0] >= 1000, shade.millis
+# A phone that needs a slower swipe gets one, and the summary can say how many did nothing.
+shade = Shade(needs_millis=3000)
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert not shade.showing and shade.millis == [1500, 2500, 3500] and shade.swipe_repeats == 2, (shade.millis, shade.swipe_repeats)
+assert sum("left the notification" in line for line in shade.events) == 2, shade.events
+# One swipe that works is not counted and not logged.
+shade = Shade()
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert shade.swipe_repeats == 0 and shade.events == [] and shade.millis == [1500], (shade.events, shade.millis)
 
 # Lines of the device's log, and how often Android rebuilt the app's screens.
 class Logged(smoke.Device):
