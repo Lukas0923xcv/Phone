@@ -12,9 +12,6 @@ import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
 import io.github.lukas0923xcv.phonelauncher.model.AppItem
 import io.github.lukas0923xcv.phonelauncher.model.ArrangementBuilder
 import io.github.lukas0923xcv.phonelauncher.model.LayoutJson
-import io.github.lukas0923xcv.phonelauncher.notify.FocusTime
-import io.github.lukas0923xcv.phonelauncher.notify.NotificationRule
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -67,17 +64,15 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
                         layoutChanged = true
                     }
                     is PlannedAction.HideApps -> {
-                        val keys = action.entries.map { it.key }
-                        app.prefs.hiddenApps = if (action.hidden) app.prefs.hiddenApps + keys else app.prefs.hiddenApps - keys.toSet()
+                        app.prefs.hiddenApps = SettingsRecord.hidden(app.prefs.hiddenApps, action.entries.map { it.key }, action.hidden)
                     }
                     is PlannedAction.Wallpaper -> setWallpaper(action)
                     PlannedAction.RequestPhotoAccess ->
                         activity.requestPermissions(WallpaperFinder.permissions(), REQUEST_PHOTOS)
                     is PlannedAction.AddRule -> app.claude.setRules(app.claude.rules() + action.rule)
                     is PlannedAction.DeleteRule -> app.claude.setRules(app.claude.rules().filter { it.id != action.rule.id })
-                    is PlannedAction.SetFocus -> app.claude.setFocusTimes(
-                        app.claude.focusTimes().filter { it.id != action.focus.id && it.id != action.replaces } + action.focus,
-                    )
+                    is PlannedAction.SetFocus ->
+                        app.claude.setFocusTimes(SettingsRecord.withFocus(app.claude.focusTimes(), action.focus, action.replaces))
                     is PlannedAction.DeleteFocus ->
                         app.claude.setFocusTimes(app.claude.focusTimes().filter { it.id != action.focus.id })
                     is PlannedAction.SetAutoSort -> app.prefs.autoSort = action.on
@@ -135,20 +130,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
         }
     }
 
-    private fun changeSettings(action: PlannedAction.ChangeSettings) {
-        val layout = app.layouts.layout
-        if (action.columns != null || action.rows != null || action.dockSlots != null) {
-            layout.resize(action.columns ?: layout.columns, action.rows ?: layout.rows, action.dockSlots ?: layout.dockSlots)
-            layout.trimEmptyPages()
-        }
-        val prefs = app.prefs
-        action.iconSize?.let { prefs.iconSizeDp = it }
-        action.showLabels?.let { prefs.showLabels = it }
-        action.iconPack?.let { prefs.iconPack = it.ifEmpty { null } }
-        action.iconTint?.let { prefs.iconTint = it.ifEmpty { null } }
-        action.swipeDown?.let { prefs.swipeDownNotifications = it }
-        action.keyboard?.let { prefs.keyboardOnDrawerOpen = it }
-    }
+    private fun changeSettings(action: PlannedAction.ChangeSettings) = SettingsRecord.apply(action, app.layouts.layout, app.prefs)
 
     private fun setWallpaper(action: PlannedAction.Wallpaper) {
         val which = when (action.target) {
@@ -177,34 +159,10 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
         activity.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    private fun settingsSnapshot(): JSONObject {
-        val prefs = app.prefs
-        return JSONObject()
-            .put("iconSize", prefs.iconSizeDp)
-            .put("labels", prefs.showLabels)
-            .put("iconPack", prefs.iconPack ?: "")
-            .put("iconTint", prefs.iconTint ?: "")
-            .put("hidden", JSONArray(prefs.hiddenApps.toList()))
-            .put("swipeDown", prefs.swipeDownNotifications)
-            .put("keyboard", prefs.keyboardOnDrawerOpen)
-            .put("autoSort", prefs.autoSort)
-            .put("rules", NotificationRule.listToJson(app.claude.rules()))
-            .put("focus", FocusTime.listToJson(app.claude.focusTimes()))
-    }
+    private fun settingsSnapshot(): JSONObject = SettingsRecord.snapshot(app.prefs, app.claude.rules(), app.claude.focusTimes())
 
-    private fun restoreSettings(json: JSONObject) {
-        val prefs = app.prefs
-        if (json.has("iconSize")) prefs.iconSizeDp = json.optInt("iconSize")
-        if (json.has("labels")) prefs.showLabels = json.optBoolean("labels")
-        if (json.has("iconPack")) prefs.iconPack = json.optString("iconPack").ifEmpty { null }
-        if (json.has("iconTint")) prefs.iconTint = json.optString("iconTint").ifEmpty { null }
-        json.optJSONArray("hidden")?.let { a -> prefs.hiddenApps = (0 until a.length()).map { a.optString(it) }.toSet() }
-        if (json.has("swipeDown")) prefs.swipeDownNotifications = json.optBoolean("swipeDown")
-        if (json.has("keyboard")) prefs.keyboardOnDrawerOpen = json.optBoolean("keyboard")
-        if (json.has("autoSort")) prefs.autoSort = json.optBoolean("autoSort")
-        json.optJSONArray("rules")?.let { app.claude.setRules(NotificationRule.listFromJson(it)) }
-        json.optJSONArray("focus")?.let { app.claude.setFocusTimes(FocusTime.listFromJson(it)) }
-    }
+    private fun restoreSettings(json: JSONObject) =
+        SettingsRecord.restore(json, app.prefs, app.claude::setRules, app.claude::setFocusTimes)
 
     companion object {
         private const val TAG = "PhoneLauncher"

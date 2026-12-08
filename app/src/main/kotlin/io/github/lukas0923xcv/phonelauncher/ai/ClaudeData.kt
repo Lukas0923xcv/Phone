@@ -72,7 +72,7 @@ class ClaudeData internal constructor(
         val appLabel: String,
         val title: String,
         val text: String,
-        /** "rule", "claude" or "focus". */
+        /** "rule", "filter", "claude" or "focus". */
         val reason: String,
     )
 

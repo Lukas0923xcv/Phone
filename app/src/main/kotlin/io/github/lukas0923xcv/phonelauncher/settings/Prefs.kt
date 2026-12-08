@@ -4,29 +4,29 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /** The launcher's own settings. The grid size lives in the layout file, because it defines what the positions mean. */
-class Prefs(context: Context) {
+class Prefs(context: Context) : LauncherSettings {
 
     val store: SharedPreferences = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    var iconSizeDp: Int
+    override var iconSizeDp: Int
         get() = store.getInt(KEY_ICON_SIZE, DEFAULT_ICON_SIZE).coerceIn(MIN_ICON_SIZE, MAX_ICON_SIZE)
         set(value) = store.edit().putInt(KEY_ICON_SIZE, value.coerceIn(MIN_ICON_SIZE, MAX_ICON_SIZE)).apply()
 
-    var showLabels: Boolean
+    override var showLabels: Boolean
         get() = store.getBoolean(KEY_SHOW_LABELS, true)
         set(value) = store.edit().putBoolean(KEY_SHOW_LABELS, value).apply()
 
     /** Package name of the chosen icon pack, or null for the apps' own icons. */
-    var iconPack: String?
+    override var iconPack: String?
         get() = store.getString(KEY_ICON_PACK, null)
         set(value) = store.edit().putString(KEY_ICON_PACK, value).apply()
 
     /** Keys of apps that are left out of the app list. See AppEntry.key. */
-    var hiddenApps: Set<String>
+    override var hiddenApps: Set<String>
         get() = store.getStringSet(KEY_HIDDEN, emptySet())?.toSet() ?: emptySet()
         set(value) = store.edit().putStringSet(KEY_HIDDEN, HashSet(value)).apply()
 
-    var swipeDownNotifications: Boolean
+    override var swipeDownNotifications: Boolean
         get() = store.getBoolean(KEY_SWIPE_DOWN, true)
         set(value) = store.edit().putBoolean(KEY_SWIPE_DOWN, value).apply()
 
@@ -34,16 +34,15 @@ class Prefs(context: Context) {
         get() = store.getBoolean(KEY_DOUBLE_TAP, false)
         set(value) = store.edit().putBoolean(KEY_DOUBLE_TAP, value).apply()
 
-    var keyboardOnDrawerOpen: Boolean
+    override var keyboardOnDrawerOpen: Boolean
         get() = store.getBoolean(KEY_DRAWER_KEYBOARD, false)
         set(value) = store.edit().putBoolean(KEY_DRAWER_KEYBOARD, value).apply()
 
-    /** The Claude bar on the home screen. Off until the user switches it on. */
     /**
      * Colour for all icons: null for the apps' own colours, [TINT_WALLPAPER] for a colour taken
      * from the wallpaper, or a colour as #RRGGBB.
      */
-    var iconTint: String?
+    override var iconTint: String?
         get() = store.getString(KEY_ICON_TINT, null)?.takeIf { it == TINT_WALLPAPER || parseColor(it) != null }
         set(value) = store.edit().putString(KEY_ICON_TINT, value).apply()
 
@@ -52,12 +51,13 @@ class Prefs(context: Context) {
         get() = store.getBoolean(KEY_LOCAL_FILTER, true)
         set(value) = store.edit().putBoolean(KEY_LOCAL_FILTER, value).apply()
 
+    /** The Claude bar on the home screen. Off until the user switches it on. */
     var assistantEnabled: Boolean
         get() = store.getBoolean(KEY_ASSISTANT, false)
         set(value) = store.edit().putBoolean(KEY_ASSISTANT, value).apply()
 
     /** Newly installed apps go into the folder Claude finds fitting. */
-    var autoSort: Boolean
+    override var autoSort: Boolean
         get() = store.getBoolean(KEY_AUTO_SORT, false)
         set(value) = store.edit().putBoolean(KEY_AUTO_SORT, value).apply()
 
