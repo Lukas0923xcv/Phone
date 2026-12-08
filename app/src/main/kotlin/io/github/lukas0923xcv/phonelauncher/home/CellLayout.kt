@@ -9,7 +9,6 @@ import android.view.View
 import android.view.ViewGroup
 import io.github.lukas0923xcv.phonelauncher.model.Cell
 import io.github.lukas0923xcv.phonelauncher.ui.dp
-import kotlin.math.roundToInt
 
 /** A fixed grid. Children say which cell they start in and how many cells they span. */
 class CellLayout(context: Context) : ViewGroup(context) {
@@ -97,20 +96,12 @@ class CellLayout(context: Context) : ViewGroup(context) {
     }
 
     /** The cell under a point, clamped to the grid. */
-    fun cellAt(x: Float, y: Float): Cell {
-        if (cellWidth <= 0 || cellHeight <= 0) return Cell(0, 0)
-        val cx = ((x - paddingLeft) / cellWidth).toInt().coerceIn(0, columns - 1)
-        val cy = ((y - paddingTop) / cellHeight).toInt().coerceIn(0, rows - 1)
-        return Cell(cx, cy)
-    }
+    fun cellAt(x: Float, y: Float): Cell =
+        GridMath.cellAt(x, y, paddingLeft, paddingTop, cellWidth, cellHeight, columns, rows)
 
     /** The top-left cell of the region whose centre is closest to a point. */
-    fun regionAround(centerX: Float, centerY: Float, spanX: Int, spanY: Int): Cell {
-        if (cellWidth <= 0 || cellHeight <= 0) return Cell(0, 0)
-        val x = ((centerX - paddingLeft - spanX * cellWidth / 2f) / cellWidth).roundToInt()
-        val y = ((centerY - paddingTop - spanY * cellHeight / 2f) / cellHeight).roundToInt()
-        return Cell(x.coerceIn(0, (columns - spanX).coerceAtLeast(0)), y.coerceIn(0, (rows - spanY).coerceAtLeast(0)))
-    }
+    fun regionAround(centerX: Float, centerY: Float, spanX: Int, spanY: Int): Cell =
+        GridMath.regionAround(centerX, centerY, spanX, spanY, paddingLeft, paddingTop, cellWidth, cellHeight, columns, rows)
 
     fun setHighlight(mode: Highlight, cellX: Int = 0, cellY: Int = 0, spanX: Int = 1, spanY: Int = 1) {
         val rect = Rect()

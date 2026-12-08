@@ -2,6 +2,7 @@ package io.github.lukas0923xcv.phonelauncher.notify
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
 
 /**
  * A focus time, for example "school, Monday to Friday, 08:00 to 12:00". While it runs, its apps
@@ -77,4 +78,33 @@ class FocusTime(
             return h * 60 + m
         }
     }
+}
+
+/**
+ * What the focus times mean at a given moment. The moment is passed in as a day from 1 for Monday
+ * to 7 for Sunday and a minute after midnight, so that unit tests can pick any.
+ */
+object FocusClock {
+
+    /** The day and the minute of [calendar], which is now unless a test says otherwise. */
+    fun dayMinute(calendar: Calendar = Calendar.getInstance()): Pair<Int, Int> {
+        // Calendar counts Sunday as 1. Focus times count Monday as 1.
+        val day = (calendar.get(Calendar.DAY_OF_WEEK) + 5) % 7 + 1
+        return day to (calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE))
+    }
+
+    /** Minutes until the focus time that holds this app back ends, or null. The longest one counts. */
+    fun activeFocus(list: List<FocusTime>, packageName: String, day: Int, minute: Int): Int? =
+        list.filter { packageName in it.packages && it.isActive(day, minute) }.maxOfOrNull { it.minutesLeft(minute) }
+
+    /** Packages that active focus times hide. */
+    fun hidden(list: List<FocusTime>, day: Int, minute: Int): Set<String> =
+        list.filter { it.isActive(day, minute) }.flatMap { it.packages }.toSet()
+
+    /** Minutes until the next start or end of a focus time, from 1 to a whole day, or null when there are none. */
+    fun minutesToNextChange(list: List<FocusTime>, minute: Int): Int? =
+        list.filter { it.enabled }.flatMap { listOf(it.start, it.end) }
+            .map { (it - minute + FocusTime.MINUTES_PER_DAY) % FocusTime.MINUTES_PER_DAY }
+            .map { if (it == 0) FocusTime.MINUTES_PER_DAY else it }
+            .minOrNull()
 }

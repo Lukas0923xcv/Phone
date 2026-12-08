@@ -6,7 +6,6 @@ import io.github.lukas0923xcv.phonelauncher.LauncherApp
 import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
 import io.github.lukas0923xcv.phonelauncher.apps.IconPack
 import io.github.lukas0923xcv.phonelauncher.model.AppItem
-import io.github.lukas0923xcv.phonelauncher.model.ArrangementSpec
 import io.github.lukas0923xcv.phonelauncher.model.Container
 import io.github.lukas0923xcv.phonelauncher.model.FolderItem
 import io.github.lukas0923xcv.phonelauncher.model.HomeItem
@@ -17,7 +16,6 @@ import io.github.lukas0923xcv.phonelauncher.notify.CleanupService
 import io.github.lukas0923xcv.phonelauncher.notify.FocusTime
 import io.github.lukas0923xcv.phonelauncher.notify.NotificationRule
 import io.github.lukas0923xcv.phonelauncher.settings.Prefs
-import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -210,87 +208,71 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
     private fun handle(client: ClaudeClient, name: String, input: JSONObject, actions: MutableList<PlannedAction>): String {
         return when (name) {
             "arrange_home" -> {
-                val spec = ArrangementSpec(
-                    pages = input.optJSONArray("pages")?.let { pages ->
-                        (0 until pages.length()).map { p -> entries(pages.optJSONArray(p)) }
-                    }.orEmpty(),
-                    dock = entries(input.optJSONArray("dock")),
-                    remove = strings(input.optJSONArray("remove")).toSet(),
-                )
-                val unknown = (spec.pages.flatten() + spec.dock).flatMap { listOfNotNull(it.ref) + it.apps.orEmpty() }
-                    .plus(spec.remove)
-                    .filter { it !in refs }
-                if (unknown.isNotEmpty()) return "Unknown refs: ${unknown.distinct().joinToString()}. Use only refs from the state."
+                val spec = ToolInput.arrangement(input)
+                val unknown = ToolInput.refsIn(spec).filter { it !in refs }
+                if (unknown.isNotEmpty()) return "Unknown refs: ${unknown.joinToString()}. Use only refs from the state."
                 actions.removeAll { it is PlannedAction.Arrange }
-                actions += PlannedAction.Arrange(spec, input.optString("summary").ifBlank { "new arrangement" }, refs)
+                actions += PlannedAction.Arrange(spec, ToolInput.text(input, "summary") ?: "new arrangement", refs)
                 QUEUED
             }
             "launch_app" -> {
-                val entry = appEntry(input.optString("app")) ?: return "Unknown app ref."
+                val entry = appEntry(ToolInput.text(input, "app").orEmpty()) ?: return "Unknown app ref."
                 actions += PlannedAction.Launch(entry)
                 "The app will open."
             }
             "open_settings" -> {
-                val page = input.optString("page")
+                val page = ToolInput.text(input, "page").orEmpty()
                 val action = AssistantTools.SETTINGS_PAGES[page] ?: return "Unknown page. Use one of: ${AssistantTools.SETTINGS_PAGES.keys.joinToString()}"
                 actions += PlannedAction.OpenSettings(page, action)
                 "The settings page will open."
             }
             "set_timer" -> {
-                val seconds = input.optInt("seconds", 0)
-                if (seconds !in 1..86_400) return "The timer must be between 1 second and 24 hours."
-                actions += PlannedAction.Timer(seconds, input.optString("label").ifBlank { null })
+                val seconds = ToolInput.timerSeconds(input) ?: return "The timer must be between 1 second and 24 hours."
+                actions += PlannedAction.Timer(seconds, ToolInput.text(input, "label"))
                 QUEUED
             }
             "set_alarm" -> {
-                val hour = input.optInt("hour", -1)
-                val minute = input.optInt("minute", -1)
-                if (hour !in 0..23 || minute !in 0..59) return "Invalid time."
-                val days = input.optJSONArray("days")?.let { a -> (0 until a.length()).map { a.optInt(it) }.filter { it in 1..7 } }
-                actions += PlannedAction.Alarm(hour, minute, input.optString("label").ifBlank { null }, days.orEmpty())
+                val (hour, minute) = ToolInput.alarmTime(input) ?: return "Invalid time."
+                actions += PlannedAction.Alarm(hour, minute, ToolInput.text(input, "label"), ToolInput.days(input.optJSONArray("days")))
                 QUEUED
             }
             "change_launcher_settings" -> {
                 var pack: String? = null
                 var packLabel: String? = null
-                if (input.has("icon_pack")) {
-                    val value = input.optString("icon_pack")
-                    if (value == "none") {
-                        pack = ""
-                    } else {
-                        val ref = refs[value] as? Ref.Pack ?: return "Unknown icon pack ref."
-                        pack = ref.packageName
-                        packLabel = ref.label
-                    }
+                val packValue = ToolInput.text(input, "icon_pack")
+                if (packValue == "none") {
+                    pack = ""
+                } else if (packValue != null) {
+                    val ref = refs[packValue] as? Ref.Pack ?: return "Unknown icon pack ref."
+                    pack = ref.packageName
+                    packLabel = ref.label
                 }
                 var tint: String? = null
-                if (input.has("icon_color")) {
-                    val value = input.optString("icon_color").trim()
-                    tint = when {
-                        value == "original" -> ""
-                        value == "wallpaper" -> Prefs.TINT_WALLPAPER
-                        Prefs.parseColor(value) != null -> Prefs.formatColor(Prefs.parseColor(value)!!)
-                        else -> return "icon_color must be original, wallpaper or #RRGGBB."
-                    }
+                val tintValue = ToolInput.text(input, "icon_color")
+                if (tintValue != null) {
+                    tint = ToolInput.iconTint(tintValue) ?: return "icon_color must be original, wallpaper or #RRGGBB."
                 }
-                actions += PlannedAction.ChangeSettings(
-                    columns = optInt(input, "columns")?.coerceIn(HomeLayout.MIN_COLUMNS, HomeLayout.MAX_COLUMNS),
-                    rows = optInt(input, "rows")?.coerceIn(HomeLayout.MIN_ROWS, HomeLayout.MAX_ROWS),
-                    dockSlots = optInt(input, "dock_slots")?.coerceIn(HomeLayout.MIN_DOCK, HomeLayout.MAX_DOCK),
-                    iconSize = optInt(input, "icon_size")?.coerceIn(Prefs.MIN_ICON_SIZE, Prefs.MAX_ICON_SIZE),
-                    showLabels = optBool(input, "show_app_names"),
+                val change = PlannedAction.ChangeSettings(
+                    columns = ToolInput.int(input, "columns")?.coerceIn(HomeLayout.MIN_COLUMNS, HomeLayout.MAX_COLUMNS),
+                    rows = ToolInput.int(input, "rows")?.coerceIn(HomeLayout.MIN_ROWS, HomeLayout.MAX_ROWS),
+                    dockSlots = ToolInput.int(input, "dock_slots")?.coerceIn(HomeLayout.MIN_DOCK, HomeLayout.MAX_DOCK),
+                    iconSize = ToolInput.int(input, "icon_size")?.coerceIn(Prefs.MIN_ICON_SIZE, Prefs.MAX_ICON_SIZE),
+                    showLabels = ToolInput.bool(input, "show_app_names"),
                     iconPack = pack,
                     iconPackLabel = packLabel,
                     iconTint = tint,
-                    swipeDown = optBool(input, "swipe_down_for_notifications"),
-                    keyboard = optBool(input, "keyboard_with_app_list"),
+                    swipeDown = ToolInput.bool(input, "swipe_down_for_notifications"),
+                    keyboard = ToolInput.bool(input, "keyboard_with_app_list"),
                 )
+                // A preview line that names no setting would be an Apply button for nothing.
+                if (change.isEmpty) return "No setting was given, or the values were of the wrong kind. Nothing is queued."
+                actions += change
                 QUEUED
             }
             "hide_apps" -> {
-                val entries = strings(input.optJSONArray("apps")).mapNotNull { appEntry(it) }
+                val entries = ToolInput.strings(input.optJSONArray("apps")).mapNotNull { appEntry(it) }.distinctBy { it.key }
                 if (entries.isEmpty()) return "No known app refs."
-                actions += PlannedAction.HideApps(entries, input.optBoolean("hidden", true))
+                actions += PlannedAction.HideApps(entries, ToolInput.bool(input, "hidden") ?: true)
                 QUEUED
             }
             "find_wallpaper" -> {
@@ -301,12 +283,12 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                     return "The launcher has no access to the photos yet. Applying asks the user for it, and the " +
                         "search then starts by itself. Tell them that in one sentence."
                 }
-                val description = input.optString("description")
+                val description = ToolInput.text(input, "description").orEmpty()
                 val found = finder.find(
                     client, description,
-                    input.optString("from_date").ifBlank { null },
-                    input.optString("to_date").ifBlank { null },
-                    input.optString("album").ifBlank { null },
+                    ToolInput.text(input, "from_date"),
+                    ToolInput.text(input, "to_date"),
+                    ToolInput.text(input, "album"),
                 )
                 if (found == null) {
                     return if (finder.hasPartialAccess()) {
@@ -322,58 +304,60 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                 val date = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(found.takenAt))
                 actions.removeAll { it is PlannedAction.Wallpaper }
                 actions += PlannedAction.Wallpaper(
-                    found.uri, input.optString("target", "home"), "$description ($date, ${found.album})",
+                    found.uri, ToolInput.text(input, "target") ?: "home", "$description ($date, ${found.album})",
                 )
                 "Found a photo from $date in album ${found.album}. $QUEUED"
             }
             "add_notification_rule" -> {
-                val action = when (input.optString("action")) {
+                val action = when (ToolInput.text(input, "action")?.lowercase()) {
                     "remove" -> NotificationRule.Action.REMOVE
                     "keep" -> NotificationRule.Action.KEEP
                     else -> return "action must be remove or keep."
                 }
-                val appRef = input.optString("app").ifBlank { null }
+                val appRef = ToolInput.text(input, "app")
                 val entry = appRef?.let { appEntry(it) }
                 if (appRef != null && entry == null) return "Unknown app ref."
-                val title = input.optString("title_contains").ifBlank { null }
-                val text = input.optString("text_contains").ifBlank { null }
+                val title = ToolInput.text(input, "title_contains")
+                val text = ToolInput.text(input, "text_contains")
                 if (entry == null && title == null && text == null) return "A rule needs an app or a text to look for."
                 val rule = NotificationRule(
                     app.claude.nextId() + actions.size, action, entry?.component?.packageName, entry?.label, title, text,
-                    input.optString("note"),
+                    ToolInput.text(input, "note").orEmpty(),
                 )
                 actions += PlannedAction.AddRule(rule)
                 QUEUED
             }
             "delete_notification_rule" -> {
-                val id = input.optString("rule").removePrefix("r").toLongOrNull()
+                val id = ToolInput.id(ToolInput.text(input, "rule").orEmpty(), 'r')
                 val rule = app.claude.rules().firstOrNull { it.id == id } ?: return "Unknown rule."
                 actions += PlannedAction.DeleteRule(rule)
                 QUEUED
             }
             "get_notifications" -> notificationReport()
             "set_focus_time" -> {
-                val start = FocusTime.parseTime(input.optString("start")) ?: return "start must be HH:MM."
-                val end = FocusTime.parseTime(input.optString("end")) ?: return "end must be HH:MM."
-                val days = input.optJSONArray("days")?.let { a -> (0 until a.length()).map { a.optInt(it) }.filter { it in 1..7 } }
-                    ?.toSet().orEmpty().ifEmpty { (1..7).toSet() }
-                val packages = strings(input.optJSONArray("apps")).mapNotNull { appEntry(it)?.component?.packageName }.toSet()
-                val replaces = input.optString("replaces").removePrefix("f").toLongOrNull()
+                val start = FocusTime.parseTime(ToolInput.text(input, "start").orEmpty()) ?: return "start must be HH:MM."
+                val end = FocusTime.parseTime(ToolInput.text(input, "end").orEmpty()) ?: return "end must be HH:MM."
+                if (start == end) return "start and end are the same time, so the focus time would never run."
+                val days = ToolInput.days(input.optJSONArray("days")).toSet().ifEmpty { (1..7).toSet() }
+                val packages = ToolInput.strings(input.optJSONArray("apps"))
+                    .mapNotNull { appEntry(it)?.component?.packageName }.toSet()
+                if (packages.isEmpty()) return "No known app refs. A focus time needs at least one app."
+                val replaces = ToolInput.text(input, "replaces")?.let { ToolInput.id(it, 'f') }
                 val focus = FocusTime(
-                    replaces ?: (app.claude.nextId() + actions.size), input.optString("name").ifBlank { "Focus" },
+                    replaces ?: (app.claude.nextId() + actions.size), ToolInput.text(input, "name") ?: "Focus",
                     start, end, days, packages,
                 )
                 actions += PlannedAction.SetFocus(focus, replaces)
                 QUEUED
             }
             "delete_focus_time" -> {
-                val id = input.optString("focus").removePrefix("f").toLongOrNull()
+                val id = ToolInput.id(ToolInput.text(input, "focus").orEmpty(), 'f')
                 val focus = app.claude.focusTimes().firstOrNull { it.id == id } ?: return "Unknown focus time."
                 actions += PlannedAction.DeleteFocus(focus)
                 QUEUED
             }
             "set_auto_sort" -> {
-                actions += PlannedAction.SetAutoSort(input.optBoolean("on", true))
+                actions += PlannedAction.SetAutoSort(ToolInput.bool(input, "on") ?: true)
                 QUEUED
             }
             "undo_last_change" -> {
@@ -408,31 +392,6 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
         is Ref.Item -> (target.item as? AppItem)?.let { app.apps.find(it.packageName, it.className, it.userSerial) }
         else -> null
     }
-
-    private fun entries(array: JSONArray?): List<ArrangementSpec.Entry> {
-        if (array == null) return emptyList()
-        return (0 until array.length()).mapNotNull { i ->
-            when (val value = array.opt(i)) {
-                is String -> ArrangementSpec.Entry(ref = value)
-                is JSONObject -> ArrangementSpec.Entry(
-                    ref = value.optString("ref").ifBlank { null },
-                    folderName = value.optString("folder").ifBlank { null },
-                    apps = value.optJSONArray("apps")?.let { strings(it) },
-                    x = optInt(value, "x"),
-                    y = optInt(value, "y"),
-                )
-                else -> null
-            }
-        }
-    }
-
-    private fun strings(array: JSONArray?): List<String> =
-        if (array == null) emptyList() else (0 until array.length()).mapNotNull { array.optString(it).ifBlank { null } }
-
-    private fun optInt(json: JSONObject, name: String): Int? = if (json.has(name) && !json.isNull(name)) json.optInt(name) else null
-
-    private fun optBool(json: JSONObject, name: String): Boolean? =
-        if (json.has(name) && !json.isNull(name)) json.optBoolean(name) else null
 
     companion object {
         const val QUEUED = "Queued. The user sees it in a preview and applies it."

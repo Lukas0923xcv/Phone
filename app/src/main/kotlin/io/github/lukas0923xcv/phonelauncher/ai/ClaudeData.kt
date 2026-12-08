@@ -13,9 +13,14 @@ import java.util.concurrent.CopyOnWriteArrayList
  * of cleaned-up notifications and the history of changes Claude made. Each is a small JSON file in
  * the app's private storage. Called from the main thread and from the notification service.
  */
-class ClaudeData(context: Context) {
+class ClaudeData internal constructor(
+    private val dir: File,
+    /** Runs a piece of code on the main thread. */
+    private val onMain: (Runnable) -> Unit,
+) {
 
-    private val dir = File(context.applicationContext.filesDir, "claude")
+    constructor(context: Context) : this(File(context.applicationContext.filesDir, "claude"), MainThread::post)
+
     private val rulesFile = File(dir, "rules.json")
     private val focusFile = File(dir, "focus.json")
     private val cleanedFile = File(dir, "cleaned.json")
@@ -162,12 +167,19 @@ class ClaudeData(context: Context) {
     }
 
     private fun changed() {
-        android.os.Handler(android.os.Looper.getMainLooper()).post { listeners.forEach { it() } }
+        onMain(Runnable { listeners.forEach { it() } })
     }
 
     companion object {
         const val DAY_MS = 24 * 60 * 60 * 1000L
         const val MAX_CLEANED = 400
         const val MAX_HISTORY = 20
+    }
+}
+
+/** Kept apart from [ClaudeData] so that the files can be read and written without a phone. */
+private object MainThread {
+    fun post(run: Runnable) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post(run)
     }
 }

@@ -10,8 +10,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.OverScroller
 import kotlin.math.abs
-import kotlin.math.floor
-import kotlin.math.roundToInt
 
 /**
  * The home screen pages side by side, moved with a horizontal swipe. It also
@@ -210,12 +208,7 @@ class Workspace(context: Context) : ViewGroup(context) {
 
     private fun dragBy(delta: Float) {
         if (width <= 0) return
-        val max = ((childCount - 1) * width).coerceAtLeast(0)
-        var target = scrollX + delta
-        // Past the first or last page the content follows the finger at a third of the speed.
-        if (target < 0 || target > max) target = scrollX + delta / 3f
-        val limit = width / 3f
-        scrollTo(target.coerceIn(-limit, max + limit).roundToInt(), 0)
+        scrollTo(GridMath.dragScroll(scrollX, delta, width, childCount), 0)
     }
 
     private fun settle(velocityX: Float) {
@@ -223,12 +216,7 @@ class Workspace(context: Context) : ViewGroup(context) {
             paging = false
             return
         }
-        val position = scrollX.toFloat() / width
-        val target = when {
-            velocityX < -minFlingVelocity -> floor(position).toInt() + 1
-            velocityX > minFlingVelocity -> floor(position).toInt()
-            else -> position.roundToInt()
-        }
+        val target = GridMath.settlePage(scrollX, width, velocityX, minFlingVelocity.toFloat())
         paging = false
         snapToPage(target)
     }

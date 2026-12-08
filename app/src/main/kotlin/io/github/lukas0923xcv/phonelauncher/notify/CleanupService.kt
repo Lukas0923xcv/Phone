@@ -15,7 +15,6 @@ import io.github.lukas0923xcv.phonelauncher.ai.ClaudeEndpoint
 import io.github.lukas0923xcv.phonelauncher.launcherApp
 import org.json.JSONArray
 import java.lang.ref.WeakReference
-import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -239,32 +238,19 @@ class CleanupService : NotificationListenerService() {
 
         /** Minutes until the focus time that holds this app back ends, or null. */
         fun activeFocus(list: List<FocusTime>, packageName: String): Int? {
-            val (day, minute) = nowDayMinute()
-            return list.filter { packageName in it.packages && it.isActive(day, minute) }
-                .maxOfOrNull { it.minutesLeft(minute) }
+            val (day, minute) = FocusClock.dayMinute()
+            return FocusClock.activeFocus(list, packageName, day, minute)
         }
 
         /** Packages that active focus times hide right now. */
         fun hiddenByFocus(list: List<FocusTime>): Set<String> {
-            val (day, minute) = nowDayMinute()
-            return list.filter { it.isActive(day, minute) }.flatMap { it.packages }.toSet()
+            val (day, minute) = FocusClock.dayMinute()
+            return FocusClock.hidden(list, day, minute)
         }
 
         /** Minutes until the next start or end of a focus time, or null when there are none. */
-        fun minutesToNextFocusChange(list: List<FocusTime>): Int? {
-            val (_, minute) = nowDayMinute()
-            return list.filter { it.enabled }.flatMap { listOf(it.start, it.end) }
-                .map { (it - minute + FocusTime.MINUTES_PER_DAY) % FocusTime.MINUTES_PER_DAY }
-                .map { if (it == 0) FocusTime.MINUTES_PER_DAY else it }
-                .minOrNull()
-        }
-
-        private fun nowDayMinute(): Pair<Int, Int> {
-            val c = Calendar.getInstance()
-            // Calendar counts Sunday as 1. Focus times count Monday as 1.
-            val day = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7 + 1
-            return day to (c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE))
-        }
+        fun minutesToNextFocusChange(list: List<FocusTime>): Int? =
+            FocusClock.minutesToNextChange(list, FocusClock.dayMinute().second)
 
         private fun factsOf(context: Context, sbn: StatusBarNotification): NotificationFacts {
             val extras = sbn.notification.extras

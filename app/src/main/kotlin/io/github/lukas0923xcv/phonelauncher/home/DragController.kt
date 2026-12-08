@@ -220,9 +220,7 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
         if (occupant != null && occupant !== item && canCombine(item, occupant)) {
             // Only the middle of an icon means "into a folder". Its rim means "next to it".
             cells.regionRect(occupant.x, occupant.y, 1, 1, rect)
-            val insetX = rect.width() * 0.2f
-            val insetY = rect.height() * 0.2f
-            if (x > rect.left + insetX && x < rect.right - insetX && y > rect.top + insetY && y < rect.bottom - insetY) {
+            if (GridMath.inMiddle(x, y, rect.left, rect.top, rect.right, rect.bottom)) {
                 return Target.Folder(container, pageIndex, occupant)
             }
         }

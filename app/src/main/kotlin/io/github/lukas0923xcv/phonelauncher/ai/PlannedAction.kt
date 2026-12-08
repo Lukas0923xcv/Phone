@@ -60,6 +60,12 @@ sealed class PlannedAction {
         val swipeDown: Boolean? = null,
         val keyboard: Boolean? = null,
     ) : PlannedAction() {
+
+        /** True when it would change nothing at all. */
+        val isEmpty: Boolean
+            get() = columns == null && rows == null && dockSlots == null && iconSize == null && showLabels == null &&
+                iconPack == null && iconTint == null && swipeDown == null && keyboard == null
+
         override fun describe(context: Context): String {
             val parts = ArrayList<String>()
             columns?.let { parts += context.getString(R.string.settings_columns) + " " + it }

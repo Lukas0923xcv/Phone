@@ -95,8 +95,9 @@ class Prefs(context: Context) {
         /** "#RRGGBB" to an opaque colour, or null. */
         fun parseColor(text: String): Int? {
             val hex = text.trim().removePrefix("#")
-            if (hex.length != 6) return null
-            return hex.toIntOrNull(16)?.let { it or 0xFF000000.toInt() }
+            // Checked sign by sign: the number parser alone would also take "+12345" and "-12345".
+            if (hex.length != 6 || !hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+            return hex.toInt(16) or 0xFF000000.toInt()
         }
 
         fun formatColor(color: Int): String = "#%06X".format(color and 0xFFFFFF)
