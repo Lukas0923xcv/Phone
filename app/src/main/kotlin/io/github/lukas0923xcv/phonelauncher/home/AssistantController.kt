@@ -98,7 +98,7 @@ class AssistantController(
 
     private fun onWorker(task: () -> Unit) {
         try {
-            worker.execute(task)
+            worker.execute { task() }
         } catch (e: RejectedExecutionException) {
             // The home screen is being destroyed.
         }
