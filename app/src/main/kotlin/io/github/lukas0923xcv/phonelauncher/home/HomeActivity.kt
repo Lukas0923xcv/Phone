@@ -113,7 +113,10 @@ class HomeActivity :
 
     /** False when onCreate bailed out because the crash guard switched the launcher off. */
     private var ready = false
-    private var rebindAfterDrag = false
+    /** The parts of this screen whose views are replaced when they are rebuilt. */
+    private enum class Part { APP_LIST, SCREEN }
+
+    private val rebuildGate = RebuildGate<Part>()
     private var backCallback: Any? = null
 
     /** Set right before a screen of this launcher opens on top, so the home screen stays visible behind it. */
@@ -239,11 +242,14 @@ class HomeActivity :
         // The API key is set in the settings screen, which does not tell this screen.
         updateAssistantBar()
         focusChanged()
+        rebuildWhatWaited()
     }
 
     override fun onPause() {
         resumed = false
         if (ready) {
+            // No touch outlasts this screen, even if Android never reported its end.
+            rebuildGate.fingerLifted()
             keepOrRevert.onPause()
             hideContentUnderCover()
         }
@@ -560,11 +566,8 @@ class HomeActivity :
     }
 
     private fun bindLayout() {
-        if (drag.isDragging) {
-            // The dragged view must stay where it is until the finger lifts.
-            rebindAfterDrag = true
-            return
-        }
+        // New views under a finger would lose its long press, and a dragged view has to stay.
+        if (!rebuildGate.ask(Part.SCREEN, drag.isDragging)) return
         val page = workspace.currentPage
         widgets.detachViews()
         workspace.removeAllViews()
@@ -840,14 +843,40 @@ class HomeActivity :
 
     override fun onDragFinished(changed: Boolean, moved: Boolean) {
         shrinkPages(false)
+        // A drag ends with the finger up, whatever became of the touch that began it.
+        rebuildGate.fingerLifted()
+        val waited = rebuildGate.isWaiting(Part.SCREEN)
         if (changed) {
             commit()
-        } else if (moved || rebindAfterDrag) {
+        } else if (moved || waited) {
             // A page added for this drag and then not used goes away again.
             layout.trimEmptyPages()
             bindLayout()
+            if (waited) reopenFolderIfShowing()
         }
-        rebindAfterDrag = false
+        rebuildWhatWaited()
+    }
+
+    override fun onFingerDown() = rebuildGate.fingerWentDown()
+
+    override fun onFingerUp() = rebuildGate.fingerLifted()
+
+    override fun onTouchOver() {
+        // Queued when the finger lifted, so this screen can be gone by now.
+        if (ready && !isDestroyed) rebuildWhatWaited()
+    }
+
+    /** Catches up on what was held back while a finger was on the screen. */
+    private fun rebuildWhatWaited() {
+        for (part in rebuildGate.due(drag.isDragging)) {
+            when (part) {
+                Part.APP_LIST -> refreshDrawerApps()
+                Part.SCREEN -> {
+                    bindLayout()
+                    reopenFolderIfShowing()
+                }
+            }
+        }
     }
 
     override fun addPageForDrag(): Boolean {
@@ -910,6 +939,8 @@ class HomeActivity :
     }
 
     private fun reopenFolderIfShowing() {
+        // It comes with the rebuild that waits: new views in the open folder would lose a long press too.
+        if (rebuildGate.isWaiting(Part.SCREEN)) return
         val folder = folderPopup.folder ?: return
         if (layout.items.any { it === folder }) openFolder(folder) else folderPopup.close()
     }
@@ -1014,6 +1045,7 @@ class HomeActivity :
     // App list
 
     private fun refreshDrawerApps() {
+        if (!rebuildGate.ask(Part.APP_LIST, drag.isDragging)) return
         val hidden = app.prefs.hiddenApps
         drawer.setApps(app.apps.apps.filter { it.key !in hidden && it.component.packageName !in hiddenByFocus })
     }

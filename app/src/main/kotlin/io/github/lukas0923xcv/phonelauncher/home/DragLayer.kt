@@ -25,6 +25,15 @@ class DragLayer(context: Context) : FrameLayout(context) {
 
         /** A touch began at this point. Return true when it was used up, for example to close a popup. */
         fun onTouchDown(x: Float, y: Float): Boolean
+
+        /** A finger went down anywhere on the home screen. */
+        fun onFingerDown()
+
+        /** The finger lifted, or Android took the touch away. Told before the views learn of it. */
+        fun onFingerUp()
+
+        /** The touch is over and what it set off has run. */
+        fun onTouchOver()
     }
 
     var host: Host? = null
@@ -43,6 +52,18 @@ class DragLayer(context: Context) : FrameLayout(context) {
     private var swiping = false
     private var fired = false
     private var swallowing = false
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val action = ev.actionMasked
+        val ends = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+        if (action == MotionEvent.ACTION_DOWN) host?.onFingerDown()
+        // Before the views see the end: what a tap sets off may change the screen at once.
+        if (ends) host?.onFingerUp()
+        val handled = super.dispatchTouchEvent(ev)
+        // Queued behind the click this touch may have been, which has to reach the view it was made on.
+        if (ends) post { host?.onTouchOver() }
+        return handled
+    }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         lastTouchX = ev.x
