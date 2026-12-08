@@ -164,7 +164,10 @@
     <string name="plan_rule_remove">Neue Regel, entfernen: %1$s</string>
     <string name="plan_rule_keep">Neue Regel, immer behalten: %1$s</string>
     <string name="plan_rule_delete">Regel löschen: %1$s</string>
-    <string name="plan_focus">Fokuszeit %1$s, %2$s, blendet %3$d Apps aus</string>
+    <plurals name="plan_focus">
+        <item quantity="one">Fokuszeit %1$s, %2$s, blendet %3$d App aus</item>
+        <item quantity="other">Fokuszeit %1$s, %2$s, blendet %3$d Apps aus</item>
+    </plurals>
     <string name="plan_focus_delete">Fokuszeit %1$s löschen</string>
     <string name="plan_auto_sort">Neue Apps mit Claude einordnen: %1$s</string>
     <string name="plan_undo">Letzte Änderung zurücknehmen</string>

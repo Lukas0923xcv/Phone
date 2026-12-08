@@ -2187,6 +2187,122 @@ def step_claude_wallpaper(d, claude):
     d.shot("claude-wallpaper")
 
 
+def step_claude_focus(d, claude):
+    """A focus time made by chat hides its app and gives it back, and a muddled setting changes nothing."""
+    fake = claude.need()
+    home = d.go_home()
+    before = arrangement(home)
+    on_page = [n.desc for n in home.page_icons()]
+    picked = {}
+
+    def muddled(request):
+        # Values of the wrong kind, and an explicit null where a text could be.
+        return fake_claude.tool("change_launcher_settings",
+                                {"show_app_names": "maybe", "columns": "five", "icon_color": None, "icon_pack": None})
+
+    def told_so(request):
+        results = request.tool_results
+        if len(results) != 1 or "No setting" not in str(results[0][1]):
+            raise AssertionError(f"the launcher answered a change of nothing with {results}")
+        return fake_claude.text("There is nothing to change.")
+
+    fake.expect(muddled, told_so)
+    d.open_panel(new_chat=True)
+    d.ask("change something")
+    panel = d.wait_panel(lambda p: not p.busy and "There is nothing to change." in p.conversation,
+                         "the answer to a change of nothing")
+    claude.check()
+    if panel.apply is not None or panel.preview:
+        raise Failed(f"a change of nothing got a preview: {panel.preview}")
+
+    # A focus time that runs now, whatever the emulator's clock says, also across midnight.
+    hour = int(d.sh("date +%H").strip() or 12)
+    start, end = f"{(hour - 2) % 24:02d}:00", f"{(hour + 3) % 24:02d}:00"
+
+    def make_focus(request):
+        section = request.first_text.split("Home screen:")[1].split("Dock:")[0]
+        found = re.findall(r'^  i\d+ app "([^"]+)" \((a\d+)\) at ', section, re.M)
+        names = [name for name, _ in found]
+        for name, ref in found:
+            if name in on_page and names.count(name) == 1 and on_page.count(name) == 1:
+                picked["name"], picked["ref"] = name, ref
+                # One ref that does not exist and days that are no days come along.
+                return fake_claude.tool("set_focus_time", {
+                    "name": "Quiet", "start": start, "end": end, "apps": [ref, "a99999"],
+                    "days": [1, 2, 3, 4, 5, 6, 7, 7, 0, "x"], "replaces": None})
+        raise AssertionError(f"the state lists none of the apps on the first page: {on_page}")
+
+    fake.expect(make_focus, fake_claude.text("I would hide it for a while."))
+    d.ask("hide one app for a few hours")
+    panel = d.wait_panel(lambda p: p.apply is not None and not p.busy, "the proposal of a focus time")
+    d.shot("claude-focus-proposal")
+    claude.check()
+    wanted = f"Focus time Quiet, {start}-{end}, hides 1 app"
+    if panel.preview != [wanted]:
+        raise Failed(f"the preview shows {panel.preview} instead of '{wanted}'")
+    behind = Home(d.dump())
+    if behind.valid and behind.page_icon(picked["name"]) is None:
+        raise Failed("the focus time hid its app before Apply was tapped")
+    d.tap(panel.apply)
+    d.wait_panel(lambda p: "Done." in p.conversation and p.apply is None, "the note 'Done.'")
+    d.wait_home(lambda h: h if h.page_icon(picked["name"]) is None else None,
+                f"the first page without {picked['name']} while its focus time runs")
+    d.shot("claude-focus-running")
+    home = d.open_drawer()
+    if not home.drawer_icons():
+        raise Failed("the app list is empty while a focus time runs")
+    search = next(n for n in home.drawer.walk() if n.cls == "android.widget.EditText")
+    d.tap(search)
+    time.sleep(1.5)
+    d.type_text(picked["name"])
+
+    def searched(h):
+        field = next((n for n in h.drawer.walk() if n.cls == "android.widget.EditText"), None) if h.drawer else None
+        return h if field is not None and field.text.lower() == picked["name"].lower() else None
+
+    listed = [n.desc for n in d.wait_home(searched, f"'{picked['name']}' in the search field of the app list").drawer_icons()]
+    if picked["name"] in listed:
+        raise Failed(f"{picked['name']} is in the app list while its focus time hides it")
+
+    def delete_focus(request):
+        state = request.first_text
+        entry = re.search(r'^  (f\d+) "Quiet" ' + re.escape(f"{start}-{end}") + r" days \[1, 2, 3, 4, 5, 6, 7\] on, apps: (\S+)$",
+                          state, re.M)
+        if entry is None:
+            raise AssertionError("the state does not list the focus time 'Quiet' with its time, days and app: "
+                                 + state.split("Focus times:")[1][:300])
+        if "," in entry.group(2):
+            raise AssertionError(f"the focus time holds more than the one app: {entry.group(2)}")
+        if "applied the proposal" not in state:
+            raise AssertionError("the next request does not say that the focus time was applied")
+        return fake_claude.tool("delete_focus_time", {"focus": entry.group(1)})
+
+    fake.expect(delete_focus, fake_claude.text("I would end it."))
+    d.open_panel()
+    d.ask("end it again")
+    panel = d.wait_panel(lambda p: p.apply is not None and not p.busy, "the proposal to delete the focus time")
+    claude.check()
+    if panel.preview != ["Delete the focus time Quiet"]:
+        raise Failed(f"the preview shows {panel.preview}")
+    d.tap(panel.apply)
+    d.wait_panel(lambda p: p.conversation.count("Done.") >= 2 and p.apply is None, "the second note 'Done.'")
+    d.wait_home(lambda h: h.page_icon(picked["name"]), f"{picked['name']} back on the first page")
+    after = arrangement(d.go_home())
+    if after != before:
+        raise Failed(f"the home screen after the focus time differs: {after} instead of {before}")
+
+    def nothing_left(request):
+        if "Focus times:\n  none" not in request.first_text:
+            raise AssertionError("the deleted focus time is still in the state")
+        return fake_claude.text("No focus times.")
+
+    fake.expect(nothing_left)
+    d.open_panel()
+    d.ask("which focus times are there")
+    d.wait_panel(lambda p: not p.busy and "No focus times." in p.conversation, "the answer about focus times")
+    claude.check()
+
+
 def step_notifications(d, claude):
     """The cleanup: what it counts, what teaches the filter, a rule made by chat, and asking Claude."""
     fake = claude.need()
@@ -2379,6 +2495,7 @@ def main():
         ("Claude: refusals in plain words, New chat", lambda: step_claude_errors(d, claude), ON),
         ("Claude: typing, deleting, sending while Claude answers", lambda: step_claude_typing(d, claude), ON),
         ("Claude: a wallpaper from the photos", lambda: step_claude_wallpaper(d, claude), ON),
+        ("Claude: a focus time hides an app, a muddled setting changes nothing", lambda: step_claude_focus(d, claude), ON),
         ("Notifications: counting, learning, a rule, asking Claude", lambda: step_notifications(d, claude), ON),
         ("Arrangement survives a restart and an update", lambda: step_restart_and_update(d, apk), ON),
         ("Claude and the cleanup after the update", lambda: step_claude_after_update(d, claude), ON),

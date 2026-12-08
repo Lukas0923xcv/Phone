@@ -109,7 +109,9 @@ sealed class PlannedAction {
 
     class SetFocus(val focus: FocusTime, val replaces: Long?) : PlannedAction() {
         override fun describe(context: Context) =
-            context.getString(R.string.plan_focus, focus.name, focus.describeTime(), focus.packages.size)
+            context.resources.getQuantityString(
+                R.plurals.plan_focus, focus.packages.size, focus.name, focus.describeTime(), focus.packages.size,
+            )
     }
 
     class DeleteFocus(val focus: FocusTime) : PlannedAction() {

@@ -207,7 +207,7 @@ For a local build, install JDK 17 and the Android SDK with platform 36 and run `
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 729 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude, taking over a whole arrangement for Undo and import), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times with the question which apps they hide at a given minute.
+`./gradlew testDebugUnitTest` runs 744 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude, taking over a whole arrangement for Undo and import), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times with the question which apps they hide at a given minute.
 
 They also cover the files behind the Claude features (rules, focus times, the list of removed notifications, the undo history), the reading of what Claude puts into a tool call, the arithmetic of the grid (which cell is under the finger, into a folder or next to it, where a page swipe ends), colours, and the texts of the app: every English text has a German one with the same blanks for numbers and names, and no text is left unused.
 
@@ -217,13 +217,13 @@ Claude's tool calls are read like any text from outside. The tests for that foun
 
 The chat with Claude is tested against a stand-in (`FakeClaude`) that answers from a script and refuses a request the real API would refuse: reasoning from an earlier answer sent back under a different model, tool list or history. The HTTP client is tested against a small server on the same machine, with the status codes and bodies the API sends for a wrong key, missing credit, overload and a cut-off answer. No test talks to the real API, so none needs a key.
 
-`ci/smoke_test.py` drives an Android emulator through `adb` and uses the app with taps, drags and the home button. It has 26 steps.
+`ci/smoke_test.py` drives an Android emulator through `adb` and uses the app with taps, drags and the home button. It has 27 steps.
 
 Nine are about the safety switch: installing changes nothing, the switch screen shows off, switching on with Keep and off again, the Switch back button, a single crash, two crashes, three starts that never reach the screen, a question nobody answers, and the Quick Settings tile in both directions.
 
 The other nine are about the home screen: the app list with search and the home button, drag and drop between the app list, pages, a folder, the dock and the bar that removes icons, a widget with its menu and a new size, the grid size with a return to the earlier arrangement, hiding an app, a restart and an update over the installed app, double tap to lock, and two steps that record the arrangement before the safety steps and compare it at the end.
 
-Eight steps are about Claude and the notification cleanup:
+Nine steps are about Claude and the notification cleanup:
 
 - The API key is typed into the settings, is not shown while typed and does not lie in the app's storage in clear text. The bar appears on the home screen and covers no icon.
 - A request, the proposal with its preview, Apply and Undo. Nothing changes before Apply.
@@ -231,6 +231,7 @@ Eight steps are about Claude and the notification cleanup:
 - Seven refusals of the API (wrong key, overload, no credit, a server error, a cut-off answer, a declined request, an invalid request), each with the text the panel shows for it, then a request that works and New chat.
 - Typing, the delete key and Enter, also while Claude is still answering and without a tap on the field in between. Where Android tells the test where the keys of the on-screen keyboard are, it taps those too, delete included.
 - A wallpaper from the photos: the launcher says it has no access, Apply brings Android's question, and after Allow the same request runs again by itself, finds the photo by its date and sets it. The test then reads the colour of the wallpaper from the screen.
+- A focus time made by chat: its app leaves the home screen and the app list on Apply and is back once the focus time is deleted. Before that, Claude sends settings of the wrong kind and an explicit `null`, and the launcher answers that nothing was given and shows no Apply button.
 - The cleanup: a notification that is swiped away is counted and teaches the filter, a login code that is swiped away teaches nothing, a rule made by chat removes what it names and leaves a login code alone, and with Claude asked an offer goes while a chat message and a login code are never sent to Claude.
 - After a restart and an update of the app the key is still stored, Claude answers, Android has connected the cleanup again and the rule still holds.
 

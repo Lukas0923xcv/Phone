@@ -167,7 +167,10 @@
     <string name="plan_rule_remove">New rule, remove: %1$s</string>
     <string name="plan_rule_keep">New rule, always keep: %1$s</string>
     <string name="plan_rule_delete">Delete the rule: %1$s</string>
-    <string name="plan_focus">Focus time %1$s, %2$s, hides %3$d apps</string>
+    <plurals name="plan_focus">
+        <item quantity="one">Focus time %1$s, %2$s, hides %3$d app</item>
+        <item quantity="other">Focus time %1$s, %2$s, hides %3$d apps</item>
+    </plurals>
     <string name="plan_focus_delete">Delete the focus time %1$s</string>
     <string name="plan_auto_sort">Sort new apps with Claude: %1$s</string>
     <string name="plan_undo">Take back the last change</string>
