@@ -1,7 +1,5 @@
 package io.github.lukas0923xcv.phonelauncher.ai
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -12,7 +10,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
-import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -21,13 +18,13 @@ class ClaudeClientTest {
 
     private class Seen(val method: String, val path: String, val headers: Map<String, String>, val body: JSONObject)
 
-    private lateinit var server: HttpServer
+    private lateinit var server: TestServer
     private val seen = ArrayList<Seen>()
 
     /** What the server answers: status and body. */
     private var answer: (Seen) -> Pair<Int, String> = { 200 to okBody("hello") }
 
-    private val endpoint: String get() = "http://127.0.0.1:${server.address.port}/v1/messages"
+    private val endpoint: String get() = "http://127.0.0.1:${server.port}/v1/messages"
 
     private fun okBody(text: String, stop: String = "end_turn") = JSONObject()
         .put("id", "msg_1").put("role", "assistant").put("stop_reason", stop)
@@ -38,25 +35,16 @@ class ClaudeClientTest {
 
     @Before
     fun start() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { exchange: HttpExchange ->
-            val text = String(exchange.requestBody.readBytes(), Charsets.UTF_8)
-            val headers = exchange.requestHeaders.entries.associate { it.key.lowercase() to it.value.joinToString(",") }
-            val request = Seen(exchange.requestMethod, exchange.requestURI.path, headers, JSONObject(text))
+        server = TestServer { incoming ->
+            val request = Seen(incoming.method, incoming.path, incoming.headers, JSONObject(incoming.body))
             synchronized(seen) { seen.add(request) }
-            val (status, body) = answer(request)
-            val bytes = body.toByteArray(Charsets.UTF_8)
-            exchange.responseHeaders.add("content-type", "application/json")
-            exchange.sendResponseHeaders(status, bytes.size.toLong().coerceAtLeast(1).takeIf { bytes.isNotEmpty() } ?: -1)
-            if (bytes.isNotEmpty()) exchange.responseBody.use { it.write(bytes) }
-            exchange.close()
+            answer(request)
         }
-        server.start()
     }
 
     @After
     fun stop() {
-        server.stop(0)
+        server.stop()
     }
 
     private fun client(key: String = "sk-test") = ClaudeClient(key, endpoint)
@@ -239,8 +227,8 @@ class ClaudeClientTest {
 
     @Test
     fun `no server at all is no connection`() {
-        val port = server.address.port
-        server.stop(0)
+        val port = server.port
+        server.stop()
         val e = failure { ClaudeClient("k", "http://127.0.0.1:$port/v1/messages").send(ClaudeClient.Model.FAST, "s", messages()) }
         assertEquals(ClaudeClient.Reason.NO_CONNECTION, e.reason)
     }
