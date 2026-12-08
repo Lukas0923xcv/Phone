@@ -6,12 +6,8 @@ import io.github.lukas0923xcv.phonelauncher.LauncherApp
 import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
 import io.github.lukas0923xcv.phonelauncher.apps.IconPack
 import io.github.lukas0923xcv.phonelauncher.model.AppItem
-import io.github.lukas0923xcv.phonelauncher.model.Container
-import io.github.lukas0923xcv.phonelauncher.model.FolderItem
 import io.github.lukas0923xcv.phonelauncher.model.HomeItem
 import io.github.lukas0923xcv.phonelauncher.model.HomeLayout
-import io.github.lukas0923xcv.phonelauncher.model.ShortcutItem
-import io.github.lukas0923xcv.phonelauncher.model.WidgetItem
 import io.github.lukas0923xcv.phonelauncher.notify.CleanupService
 import io.github.lukas0923xcv.phonelauncher.notify.FocusTime
 import io.github.lukas0923xcv.phonelauncher.notify.NotificationRule
@@ -53,8 +49,7 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
         val now = Date()
         out.append("Now: ").append(SimpleDateFormat("EEEE yyyy-MM-dd HH:mm", Locale.ENGLISH).format(now)).append('\n')
         out.append("Phone language: ").append(Locale.getDefault().displayLanguage).append('\n')
-        out.append("Grid: ${layout.columns} columns x ${layout.rows} rows per page, ${layout.dockSlots} dock slots. ")
-        out.append("A position is x,y: x is the column from 0 on the left, y the row from 0 at the top.\n")
+        out.append(StateText.grid(layout))
 
         val apps = app.apps.apps
         val appRef = HashMap<String, String>()
@@ -64,40 +59,7 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
             appRef[entry.key] = ref
         }
 
-        fun label(item: HomeItem): String = when (item) {
-            is AppItem -> item.label
-            is ShortcutItem -> item.label
-            is FolderItem -> item.title
-            is WidgetItem -> item.providerPackage
-        }
-
-        fun describe(item: HomeItem): String {
-            val ref = "i${item.id}"
-            refs[ref] = Ref.Item(item)
-            return when (item) {
-                is AppItem -> "$ref app \"${item.label}\" (${appRef[keyOf(item)] ?: "not installed"})"
-                is ShortcutItem -> "$ref shortcut \"${item.label}\""
-                is FolderItem -> "$ref folder \"${item.title}\" containing: " +
-                    item.children.joinToString(", ") { child ->
-                        val childRef = "i${child.id}"
-                        refs[childRef] = Ref.Item(child)
-                        "$childRef \"${label(child)}\""
-                    }
-                is WidgetItem -> "$ref widget of ${item.providerPackage} (fixed, takes ${item.spanX}x${item.spanY} cells)"
-            }
-        }
-
-        out.append("\nHome screen:\n")
-        for (page in 0 until layout.pageCount) {
-            out.append("Page ${page + 1}:\n")
-            val items = layout.itemsOn(Container.DESKTOP, page).sortedWith(compareBy({ it.y }, { it.x }))
-            if (items.isEmpty()) out.append("  (empty)\n")
-            for (item in items) out.append("  ").append(describe(item)).append(" at ${item.x},${item.y}\n")
-        }
-        out.append("Dock:\n")
-        for (item in layout.itemsOn(Container.DOCK, 0).sortedBy { it.x }) {
-            out.append("  ").append(describe(item)).append(" in slot ${item.x}\n")
-        }
+        out.append(StateText.home(layout, { appRef[keyOf(it)] }) { ref, item -> refs[ref] = Ref.Item(item) })
 
         val hidden = app.prefs.hiddenApps
         out.append("\nInstalled apps (refs a...; apps on the home screen also have i-refs above):\n")
@@ -136,24 +98,9 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
 
         out.append("\nNotification cleanup: ${onOff(prefs.cleanupEnabled)}")
         out.append(if (CleanupService.isConnected) " (notification access granted)" else " (notification access not granted)")
-        out.append(". Login codes and banking notifications are never removed.\nNotification rules:\n")
-        val rules = app.claude.rules()
-        if (rules.isEmpty()) out.append("  none\n")
-        for (rule in rules) {
-            out.append("  r${rule.id} ${rule.action}")
-            rule.packageName?.let { out.append(" app=").append(rule.appLabel ?: it).append(" (").append(it).append(')') }
-            rule.titleContains?.let { out.append(" title contains \"").append(it).append('"') }
-            rule.textContains?.let { out.append(" text contains \"").append(it).append('"') }
-            if (rule.note.isNotBlank()) out.append(" - \"").append(rule.note).append('"')
-            out.append('\n')
-        }
-        out.append("Focus times:\n")
-        val focus = app.claude.focusTimes()
-        if (focus.isEmpty()) out.append("  none\n")
-        for (f in focus) {
-            out.append("  f${f.id} \"${f.name}\" ${f.describeTime()} days ${f.days.sorted()} ")
-            out.append(if (f.enabled) "on" else "off").append(", apps: ").append(f.packages.joinToString(", ")).append('\n')
-        }
+        out.append(". Login codes and banking notifications are never removed.\n")
+        out.append(StateText.rules(app.claude.rules()))
+        out.append(StateText.focusTimes(app.claude.focusTimes()))
         if (photoAlbums.isNotEmpty()) out.append("\nPhoto albums: ").append(photoAlbums.joinToString(", ")).append('\n')
 
         this.refs = refs
@@ -180,7 +127,7 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
         null
     }
 
-    private fun onOff(on: Boolean) = if (on) "on" else "off"
+    private fun onOff(on: Boolean) = StateText.onOff(on)
 
     // The conversation
 
@@ -333,7 +280,7 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                 actions += PlannedAction.DeleteRule(rule)
                 QUEUED
             }
-            "get_notifications" -> notificationReport()
+            "get_notifications" -> StateText.notifications(CleanupService.activeFacts(), app.claude.cleaned())
             "set_focus_time" -> {
                 val start = FocusTime.parseTime(ToolInput.text(input, "start").orEmpty()) ?: return "start must be HH:MM."
                 val end = FocusTime.parseTime(ToolInput.text(input, "end").orEmpty()) ?: return "end must be HH:MM."
@@ -367,24 +314,6 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
             }
             else -> "Unknown tool."
         }
-    }
-
-    private fun notificationReport(): String {
-        val out = StringBuilder()
-        val active = CleanupService.activeFacts()
-        if (active == null) {
-            out.append("Notification access is not granted, so the current notifications cannot be read.\n")
-        } else {
-            out.append("Current notifications (${active.size}):\n")
-            for (n in active.take(60)) out.append("- ${n.appLabel}: ${n.title} - ${n.text.take(200)}\n")
-        }
-        val cleaned = app.claude.cleaned()
-        out.append("Cleaned up in the last 24 hours (${cleaned.size}):\n")
-        val format = SimpleDateFormat("HH:mm", Locale.ROOT)
-        for (c in cleaned.take(60)) {
-            out.append("- ${format.format(Date(c.time))} ${c.appLabel}: ${c.title} - ${c.text.take(160)} (by ${c.reason})\n")
-        }
-        return out.toString()
     }
 
     private fun appEntry(ref: String): AppEntry? = when (val target = refs[ref]) {

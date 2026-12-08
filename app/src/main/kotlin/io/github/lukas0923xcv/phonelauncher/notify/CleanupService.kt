@@ -102,26 +102,28 @@ class CleanupService : NotificationListenerService() {
         val facts = factsOf(this, sbn)
 
         val held = activeFocus(app.claude.focusTimes(), sbn.packageName)
-        if (held != null) {
-            try {
-                snoozeNotification(sbn.key, held.toLong() * 60_000L)
-                log(app.claude, sbn, facts, "focus")
-            } catch (e: Exception) {
-                Log.w(TAG, "cannot hold back ${sbn.key}", e)
-            }
-            return
+        val step = CleanupLogic.decide(
+            facts, app.claude.rules(), heldByFocus = held != null,
+            filterChance = {
+                if (app.prefs.localFilter && app.localFilter.isReady()) app.localFilter.unwantedChance(facts) else null
+            },
+            mayAskClaude = { app.prefs.askClaudeAboutUnknown && budget.take(System.currentTimeMillis()) },
+        )
+        when (step) {
+            CleanupStep.HOLD -> hold(sbn, facts, held ?: return)
+            CleanupStep.REMOVE_BY_RULE -> remove(sbn, facts, "rule")
+            CleanupStep.REMOVE_BY_FILTER -> remove(sbn, facts, "filter")
+            CleanupStep.ASK_CLAUDE -> askClaude(sbn, facts)
+            CleanupStep.LEAVE -> {}
         }
+    }
 
-        when (NotificationJudge.judge(facts, app.claude.rules())) {
-            Verdict.REMOVE -> remove(sbn, facts, "rule")
-            Verdict.UNDECIDED -> when {
-                // A message from a person is never removed on a guess, and never shown to Claude.
-                NotificationJudge.isPersonal(facts) -> {}
-                app.prefs.localFilter && app.localFilter.isReady() &&
-                    app.localFilter.unwantedChance(facts) >= LocalFilter.THRESHOLD -> remove(sbn, facts, "filter")
-                app.prefs.askClaudeAboutUnknown && withinBudget() -> askClaude(sbn, facts)
-            }
-            Verdict.KEEP, Verdict.PROTECTED -> {}
+    private fun hold(sbn: StatusBarNotification, facts: NotificationFacts, minutes: Int) {
+        try {
+            snoozeNotification(sbn.key, minutes.toLong() * 60_000L)
+            log(launcherApp.claude, sbn, facts, "focus")
+        } catch (e: Exception) {
+            Log.w(TAG, "cannot hold back ${sbn.key}", e)
         }
     }
 
@@ -140,23 +142,13 @@ class CleanupService : NotificationListenerService() {
         val key = app.apiKey.read() ?: return
         worker.execute {
             try {
-                val rules = app.claude.rules()
-                val guidance = if (rules.isEmpty()) {
-                    "The user has not set any rules yet."
-                } else {
-                    "The user's rules, in their words:\n" + rules.joinToString("\n") { "- ${it.action}: ${it.note}" }
-                }
-                val prompt = "$guidance\n\nA new notification arrived:\nApp: ${facts.appLabel} (${facts.packageName})\n" +
-                    "Title: ${facts.title}\nText: ${facts.text.take(600)}\n\n" +
-                    "Should it be removed as something the user does not care about (ads, offers, promotions, " +
-                    "engagement bait, routine noise), or kept? When in doubt, keep it. " +
-                    "Answer with REMOVE or KEEP on the first line."
+                val prompt = CleanupLogic.prompt(app.claude.rules(), facts)
                 val messages = JSONArray().put(ClaudeClient.userText(prompt))
                 val answer = ClaudeClient.textOf(
                     ClaudeClient(key, ClaudeEndpoint.of(this))
-                        .send(ClaudeClient.Model.FAST, "You sort phone notifications for one user.", messages),
+                        .send(ClaudeClient.Model.FAST, CleanupLogic.SYSTEM, messages),
                 )
-                if (answer.trimStart().uppercase().startsWith("REMOVE")) {
+                if (CleanupLogic.saysRemove(answer)) {
                     val still = activeNotifications?.firstOrNull { it.key == sbn.key } ?: return@execute
                     remove(still, facts, "claude")
                 }
@@ -184,7 +176,7 @@ class CleanupService : NotificationListenerService() {
 
         @Volatile
         private var current: WeakReference<CleanupService>? = null
-        private val asked = ArrayList<Long>()
+        private val budget = AskBudget(MAX_ASKED_PER_HOUR)
 
         /** Tap targets of cleaned-up notifications, for as long as this process lives. */
         val intents = ConcurrentHashMap<String, PendingIntent>()
@@ -221,20 +213,10 @@ class CleanupService : NotificationListenerService() {
             }
         }
 
-        fun hasAccess(context: Context): Boolean {
-            val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
-            val me = ComponentName(context, CleanupService::class.java)
-            return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
-        }
-
-        @Synchronized
-        private fun withinBudget(): Boolean {
-            val now = System.currentTimeMillis()
-            asked.removeAll { now - it > 3_600_000L }
-            if (asked.size >= MAX_ASKED_PER_HOUR) return false
-            asked.add(now)
-            return true
-        }
+        fun hasAccess(context: Context): Boolean = CleanupLogic.hasAccess(
+            Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners"),
+            context.packageName, CleanupService::class.java.name,
+        )
 
         /** Minutes until the focus time that holds this app back ends, or null. */
         fun activeFocus(list: List<FocusTime>, packageName: String): Int? {

@@ -130,7 +130,7 @@ With "Ask Claude about notifications no rule covers", a notification that matche
 
 Never removed, whatever a rule or Claude says: notifications that cannot be swiped away (calls, music, navigation, downloads), notifications with a login code, and notifications from banking and payment apps. Chat messages, calls, alarms, reminders and calendar events are removed only by a rule of yours, never by the filter or by Claude, and their text is not sent to Claude. Removed notifications stay listed for 24 hours under "Removed in the last 24 hours"; tapping one opens it.
 
-A focus time hides chosen apps on the home screen and in the app list during set hours, and holds back their notifications until it ends.
+A focus time hides chosen apps on the home screen and in the app list during set hours, and holds back their notifications until it ends. Login codes come through all the same, since you are waiting for them.
 
 ## What happens to your data
 
@@ -207,7 +207,7 @@ For a local build, install JDK 17 and the Android SDK with platform 36 and run `
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 744 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude, taking over a whole arrangement for Undo and import), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times with the question which apps they hide at a given minute.
+`./gradlew testDebugUnitTest` runs 832 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude, taking over a whole arrangement for Undo and import), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times with the question which apps they hide at a given minute.
 
 They also cover the files behind the Claude features (rules, focus times, the list of removed notifications, the undo history), the reading of what Claude puts into a tool call, the arithmetic of the grid (which cell is under the finger, into a folder or next to it, where a page swipe ends), colours, and the texts of the app: every English text has a German one with the same blanks for numbers and names, and no text is left unused.
 
