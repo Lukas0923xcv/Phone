@@ -227,23 +227,32 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
      * keyboard can still put letters into the field, but its delete key goes nowhere.
      */
     private fun keepInputReady() {
-        if (!isOpen || !isAttachedToWindow || refocusing) return
-        if (!input.isFocused) {
-            val focused = rootView.findFocus()
-            // Something outside the panel that took the focus on purpose keeps it.
-            if (focused != null && !isInside(focused)) return
-            input.requestFocus()
-            return
+        val keyboard = context.getSystemService(InputMethodManager::class.java)
+        val state = InputCare.State(
+            open = isOpen,
+            attached = isAttachedToWindow,
+            refocusing = refocusing,
+            fieldFocused = input.isFocused,
+            focusOutsidePanel = focusIsOutside(),
+            windowFocused = hasWindowFocus(),
+            // Without a keyboard service there is nothing to attach.
+            keyboardOnField = keyboard == null || keyboard.isActive(input),
+        )
+        when (InputCare.step(state)) {
+            InputCare.Step.NOTHING -> Unit
+            InputCare.Step.TAKE_FOCUS -> input.requestFocus()
+            InputCare.Step.TAKE_FOCUS_ANEW -> {
+                refocusing = true
+                input.clearFocus()
+                input.requestFocus()
+                refocusing = false
+            }
         }
-        val keyboard = context.getSystemService(InputMethodManager::class.java) ?: return
-        if (hasWindowFocus() && !keyboard.isActive(input)) {
-            // Focused, yet the keyboard is attached to nothing. Taking the focus anew attaches it,
-            // which is what a tap on the field does.
-            refocusing = true
-            input.clearFocus()
-            input.requestFocus()
-            refocusing = false
-        }
+    }
+
+    private fun focusIsOutside(): Boolean {
+        val focused = rootView.findFocus()
+        return focused != null && !isInside(focused)
     }
 
     private fun isInside(view: View): Boolean {
@@ -260,9 +269,7 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
      * Returns true when the field took it.
      */
     fun rescueKey(event: KeyEvent): Boolean {
-        if (!isOpen || input.isFocused || event.isSystem) return false
-        val focused = rootView.findFocus()
-        if (focused != null && !isInside(focused)) return false
+        if (!InputCare.takesStrayKey(isOpen, input.isFocused, event.isSystem, focusIsOutside())) return false
         input.requestFocus()
         return input.dispatchKeyEvent(event)
     }
