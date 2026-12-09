@@ -65,6 +65,7 @@ class AssistantController(
         panel.showPreview(chat.pending.map { it.describe(activity) })
         panel.showUndo(chat.undoShown)
         panel.setBusy(if (chat.busy) activity.getString(R.string.assistant_thinking) else null)
+        chat.takeDraft().let { if (it.isNotEmpty()) panel.setInput(it) }
         if (chat.reopen) {
             chat.reopen = false
             if (isAvailable) panel.open(showKeyboard = false)
@@ -106,6 +107,7 @@ class AssistantController(
     fun detach(rebuilding: Boolean) {
         // Android's question about the photos lies on top of the panel, which has to be there for the answer.
         chat.reopen = panel.isOpen && (rebuilding || chat.repeatAfterPhotoAccess != null)
+        chat.keepDraft(panel.inputText)
         session.answers.detach(onAnswer)
         session.sorted.detach(onSorted)
     }

@@ -73,6 +73,20 @@ class ChatState<A> {
     /** True while the home screen is being rebuilt with the panel open. */
     var reopen = false
 
+    private var draft = ""
+
+    /** Keeps what was typed and not sent when the home screen goes away. */
+    fun keepDraft(typed: String) {
+        draft = typed
+    }
+
+    /** The words to put back into the input field of the next home screen. They are handed out once. */
+    fun takeDraft(): String {
+        val kept = draft
+        draft = ""
+        return kept
+    }
+
     fun addLine(fromUser: Boolean, text: String) {
         written.add(Line(fromUser, text))
         // A chat this long has scrolled its start far out of sight. The oldest lines go first.

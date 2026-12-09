@@ -192,6 +192,7 @@ class AssistantSessionTest {
         var preview: List<String> = emptyList()
         var open = false
         var busyShown = false
+        var typed = ""
         private val onAnswer: (Int, String) -> Unit = { number, value ->
             if (number == chat.generation) {
                 chat.busy = false
@@ -204,6 +205,7 @@ class AssistantSessionTest {
             for (line in chat.lines) shown += line.text
             preview = chat.pending
             busyShown = chat.busy
+            typed = chat.takeDraft()
             if (chat.reopen) {
                 chat.reopen = false
                 open = true
@@ -226,8 +228,91 @@ class AssistantSessionTest {
 
         fun goAway(rebuilding: Boolean) {
             chat.reopen = open && (rebuilding || chat.repeatAfterPhotoAccess != null)
+            chat.keepDraft(typed)
             answers.detach(onAnswer)
         }
+    }
+
+    @Test
+    fun `words typed and not sent are in the field again after a rebuild`() {
+        val chat = ChatState<String>()
+        val answers = Handover<String>()
+        val first = Screen(chat, answers)
+        first.open = true
+        first.typed = "put the camera"
+        first.goAway(rebuilding = true)
+        val second = Screen(chat, answers)
+        assertEquals("put the camera", second.typed)
+        assertTrue(second.open)
+    }
+
+    @Test
+    fun `the words come back once and not on every later screen`() {
+        val chat = ChatState<String>()
+        val answers = Handover<String>()
+        val first = Screen(chat, answers)
+        first.typed = "half a sentence"
+        first.goAway(rebuilding = true)
+        val second = Screen(chat, answers)
+        // Sent or deleted on the second screen.
+        second.typed = ""
+        second.goAway(rebuilding = true)
+        assertEquals("", Screen(chat, answers).typed)
+    }
+
+    @Test
+    fun `an empty field leaves nothing behind`() {
+        val chat = ChatState<String>()
+        chat.keepDraft("")
+        assertEquals("", chat.takeDraft())
+    }
+
+    @Test
+    fun `a chat that never kept words hands out none`() {
+        assertEquals("", ChatState<String>().takeDraft())
+    }
+
+    @Test
+    fun `the words are handed out a single time`() {
+        val chat = ChatState<String>()
+        chat.keepDraft("one")
+        assertEquals("one", chat.takeDraft())
+        assertEquals("", chat.takeDraft())
+    }
+
+    @Test
+    fun `words kept later replace the ones kept before`() {
+        val chat = ChatState<String>()
+        chat.keepDraft("one")
+        chat.keepDraft("two")
+        assertEquals("two", chat.takeDraft())
+    }
+
+    @Test
+    fun `words in the field of a closed panel come back too`() {
+        val chat = ChatState<String>()
+        val answers = Handover<String>()
+        val first = Screen(chat, answers)
+        first.typed = "later"
+        first.goAway(rebuilding = false)
+        val second = Screen(chat, answers)
+        assertFalse(second.open)
+        assertEquals("later", second.typed)
+    }
+
+    @Test
+    fun `starting a new chat keeps the words that are being typed`() {
+        val chat = ChatState<String>()
+        chat.keepDraft("still typing")
+        chat.clear()
+        assertEquals("still typing", chat.takeDraft())
+    }
+
+    @Test
+    fun `the words are kept as typed, with their spaces and line breaks`() {
+        val chat = ChatState<String>()
+        chat.keepDraft("  two\nlines ")
+        assertEquals("  two\nlines ", chat.takeDraft())
     }
 
     @Test
