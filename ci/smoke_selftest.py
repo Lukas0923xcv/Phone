@@ -986,3 +986,319 @@ try:
 except smoke.Failed as error:
     assert "does not tell" in str(error) and phone.switched == [], str(error)
 print("rebuild self-test OK")
+
+# The Claude steps about arranging and focus times, on a made-up launcher that keeps a home
+# screen, a chat and a history, and describes itself to Claude in the launcher's own words.
+import collections
+import copy
+
+fake_claude = smoke.fake_claude
+QUEUED = "Queued. The user sees it in a preview and applies it."
+
+
+class MadeUpLauncher(smoke.Device):
+    """
+    What the launcher does with a request, as far as these steps look. The flaws it can be given
+    are the ones the steps are there to catch: shows_hidden (a folder shows an app a focus time
+    hides), keeps_folder (a folder stays though all of it is hidden), pushes (a new icon takes the
+    cell of one that was there), one_step_back (two steps back in one go undo only one).
+    """
+    def __init__(self, shows_hidden=False, keeps_folder=False, pushes=False, one_step_back=False, hour="23"):
+        super().__init__("/nonexistent")
+        self.shows_hidden, self.keeps_folder, self.pushes, self.one_step_back = shows_hidden, keeps_folder, pushes, one_step_back
+        self.hour = hour
+        self.installed = ["Calendar", "Camera", "Chrome", "Clock", "Maps", "Phone", "Photos"]
+        self.items = [{"name": "Maps", "cell": (1, 1)}, {"name": "Photos", "cell": (2, 1)}]
+        self.dock = ["Phone", "Chrome"]
+        self.focus = []
+        self.history = []
+        self.exchanges = []
+        self.lines = []
+        self.preview = []
+        self.pending = []
+        self.typed = ""
+        self.panel = False
+        self.open = None
+        self.ids = 0
+        self.script = collections.deque()
+        self.problems = []
+        self.events = []
+        self.shots = []
+        self.undoable = False
+        self.chats = []
+        self.previews = []
+
+    # The stand-in for Claude, as the steps use it.
+    def need(self):
+        self.script.clear()
+        self.chats = []
+        return self
+
+    def expect(self, *answers):
+        self.script.extend(answers)
+
+    def check(self):
+        problems, self.problems = self.problems, []
+        if problems:
+            raise smoke.Failed("the stand-in for Claude refused or missed something: " + "; ".join(problems))
+
+    def log(self, text):
+        self.events.append(text)
+
+    def shot(self, name):
+        self.shots.append(name)
+
+    # What is on the screen.
+    def hidden(self):
+        return {name for entry in self.focus for name in entry["apps"]}
+
+    def box(self, cell):
+        col, row = cell
+        return f"[{21 + 259 * col},{140 + 315 * row}][{280 + 259 * col},{455 + 315 * row}]"
+
+    def shown_in(self, item):
+        return [name for name in item["children"] if self.shows_hidden or name not in self.hidden()]
+
+    def visible(self, item):
+        if "children" not in item:
+            return item["name"] not in self.hidden()
+        return self.keeps_folder or any(name not in self.hidden() for name in item["children"])
+
+    def dump(self):
+        icons = "".join(icon(item["name"], self.box(item["cell"])) for item in self.items if self.visible(item))
+        made_page = n("android.view.ViewGroup", "[0,140][1080,2030]", children=icons)
+        made_dock = n("android.view.ViewGroup", "[21,2100][1059,2310]", children="".join(
+            icon(name, f"[{21 + 259 * slot},2100][{280 + 259 * slot},2310]") for slot, name in enumerate(self.dock)))
+        parts = [n("android.view.ViewGroup", "[0,140][1080,2030]", children=made_page), made_dock,
+                 n("android.widget.TextView", "[60,2040][1020,2090]", text="Ask Claude")]
+        if self.open is not None:
+            folder = next(item for item in self.items if item["name"] == self.open)
+            parts.append(n("android.widget.FrameLayout", "[0,0][1080,2400]", children="".join(
+                icon(name, f"[{200 + 220 * index},900][{400 + 220 * index},1150]") for index, name in enumerate(self.shown_in(folder)))))
+        if self.panel:
+            inside = [n("android.widget.Button", "[700,900][1000,1000]", text="New chat"),
+                      n("android.widget.ScrollView", "[40,1000][1040,1600]", children=n(
+                          "android.widget.TextView", "[40,1000][1040,1600]", text="\n\n".join(self.lines).replace("\n", "&#10;")))]
+            inside += [n("android.widget.TextView", "[60,1620][1000,1680]", text="• " + line) for line in self.preview]
+            if self.pending:
+                inside += [n("android.widget.Button", "[60,1700][400,1800]", text="Apply"),
+                           n("android.widget.Button", "[420,1700][760,1800]", text="Cancel")]
+            elif self.undoable:
+                inside.append(n("android.widget.Button", "[60,1700][400,1800]", text="Undo"))
+            inside += [n("android.widget.EditText", "[40,1900][880,2020]", text=self.typed or smoke.INPUT_HINT),
+                       n("android.widget.ImageButton", "[900,1900][1040,2020]", desc="Send")]
+            parts.append(n("android.widget.FrameLayout", "[0,0][1080,2400]", children="".join(inside)))
+        layer = n("android.widget.FrameLayout", "[0,0][1080,2400]", children="".join(parts))
+        content = n("android.widget.FrameLayout", "[0,0][1080,2400]", rid="android:id/content", children=layer)
+        nodes = []
+        for element in ET.fromstring(f'<hierarchy rotation="0">{content}</hierarchy>').findall("node"):
+            nodes.extend(smoke.Node(element, None).walk())
+        return nodes
+
+    def sh(self, command, timeout=90):
+        if command in ("input keyevent KEYCODE_HOME", "input keyevent KEYCODE_BACK"):
+            self.panel, self.open = False, None
+        elif command == "date +%H":
+            return self.hour + "\n"
+        elif command.startswith("input text '"):
+            self.typed += command[len("input text '"):-1].replace("%s", " ")
+        return ""
+
+    def tap(self, target):
+        if not isinstance(target, smoke.Node):
+            return
+        if target.text == "Ask Claude":
+            self.panel = True
+        elif target.text == "New chat":
+            self.lines, self.exchanges, self.preview, self.pending = [], [], [], []
+        elif target.desc == "Send":
+            self.send()
+        elif target.text == "Apply":
+            self.apply()
+        elif target.text == "Undo":
+            self.items, self.focus = self.history.pop()
+            self.undoable = False
+            self.lines.append("Taken back.")
+        elif any(item["name"] == target.desc and "children" in item for item in self.items):
+            self.open = target.desc
+
+    # What Claude is told.
+    def state(self):
+        self.refs = {}
+        out = ["Now: Wednesday 2026-12-09 05:00", "Phone language: English",
+               "Grid: 4 columns x 6 rows per page, 4 dock slots. A position is x,y.", "", "Home screen:", "Page 1:"]
+        number = 0
+
+        def ref_of(name):
+            nonlocal number
+            number += 1
+            self.refs[f"i{number}"] = name
+            return f"i{number}"
+
+        for item in sorted(self.items, key=lambda item: (item["cell"][1], item["cell"][0])):
+            place = f"at {item['cell'][0]},{item['cell'][1]}"
+            if "children" in item:
+                number += 1
+                inside = ", ".join(f'{ref_of(name)} "{name}"' for name in item["children"])
+                out.append(f'  i{number - len(item["children"])} folder "{item["name"]}" containing: {inside} {place}')
+            else:
+                out.append(f'  {ref_of(item["name"])} app "{item["name"]}" (a{self.installed.index(item["name"])}) {place}')
+        out.append("Dock:")
+        for slot, name in enumerate(self.dock):
+            out.append(f'  {ref_of(name)} app "{name}" (a{self.installed.index(name)}) in slot {slot}')
+        out += ["", "Installed apps (refs a...; apps on the home screen also have i-refs above):"]
+        for index, name in enumerate(self.installed):
+            self.refs[f"a{index}"] = name
+            out.append(f'  a{index} "{name}"')
+        out += ["", "Launcher settings: icon size 56 (40-72), app names on.", "", "Notification rules:", "  none", "Focus times:"]
+        if not self.focus:
+            out.append("  none")
+        for entry in self.focus:
+            apps = ", ".join("com." + name.lower() for name in entry["apps"])
+            out.append(f'  f{entry["id"]} "{entry["name"]}" {entry["time"]} days [1, 2, 3, 4, 5, 6, 7] on, apps: {apps}')
+        return "\n".join(out) + "\n"
+
+    def send(self):
+        words, self.typed = self.typed, ""
+        self.lines.append(words)
+        first = ""
+        if self.exchanges:
+            first = "Earlier in this chat, oldest first. Refs from back then may be out of date.\n"
+            for said, reply, notes in self.exchanges:
+                first += f"User: {said}\nYou: {reply}\n" + "".join(f"({note})\n" for note in notes) + "\n"
+        first += "Current state of the phone:\n" + self.state() + "\nThe user's request: " + words
+        messages = [{"role": "user", "content": first}]
+        actions, reply = [], ""
+        for _ in range(6):
+            if not self.script:
+                self.problems.append("no answer was scripted for a request")
+                break
+            answer = self.script.popleft()
+            tools = [{"name": name} for name in ("arrange_home", "set_focus_time", "undo_last_change", "use_stronger_model")]
+            request = fake_claude.Request({}, {"model": fake_claude.FAST, "messages": messages, "tools": tools})
+            self.chats.append(request)
+            if callable(answer):
+                try:
+                    answer = answer(request)
+                except AssertionError as error:
+                    self.problems.append(str(error))
+                    break
+            if not answer.calls:
+                reply = answer.words
+                break
+            results = [{"type": "tool_result", "tool_use_id": f"t{index}", "content": self.handle(name, arguments, actions)}
+                       for index, (name, arguments) in enumerate(answer.calls)]
+            messages = messages + [{"role": "assistant", "content": []}, {"role": "user", "content": results}]
+        if reply:
+            self.lines.append(reply)
+        self.exchanges.append((words, reply, []))
+        self.pending = actions
+        self.preview = [text for text, _ in actions]
+        self.previews.append(self.preview)
+        self.undoable = False
+
+    def handle(self, name, arguments, actions):
+        if name == "arrange_home":
+            entries = [entry for entries in arguments.get("pages", []) for entry in entries]
+            unknown = [ref for entry in entries for ref in ([entry] if isinstance(entry, str) else entry["apps"]) if ref not in self.refs]
+            if unknown:
+                return "Unknown refs: " + ", ".join(unknown)
+            made = [{"name": self.refs[entry]} if isinstance(entry, str)
+                    else {"name": entry["folder"], "children": [self.refs[ref] for ref in entry["apps"]]} for entry in entries]
+            actions.append((f"Rearrange the home screen: {arguments['summary']}", lambda: self.arrange(made)))
+        elif name == "set_focus_time":
+            apps = [self.refs[ref] for ref in arguments["apps"] if ref in self.refs]
+            if not apps:
+                return "No known app refs. A focus time needs at least one app."
+            self.ids += 1
+            entry = {"id": self.ids, "name": arguments["name"], "time": f"{arguments['start']}-{arguments['end']}", "apps": apps}
+            plural = "app" if len(apps) == 1 else "apps"
+            actions.append((f"Focus time {entry['name']}, {entry['time']}, hides {len(apps)} {plural}", lambda: self.focus.append(entry)))
+        elif name == "undo_last_change":
+            if not self.history:
+                return "There is nothing to undo."
+            actions.append(("Take back the last change", None))
+        else:
+            return "Unknown tool."
+        return QUEUED
+
+    def free_cell(self):
+        taken = {item["cell"] for item in self.items}
+        return next((col, row) for row in range(6) for col in range(4) if (col, row) not in taken)
+
+    def arrange(self, made):
+        for item in made:
+            if self.pushes:
+                first = self.items[0]
+                item["cell"], first["cell"] = first["cell"], self.free_cell()
+            else:
+                item["cell"] = self.free_cell()
+            self.items.append(item)
+
+    def apply(self):
+        actions, self.pending, self.preview = self.pending, [], []
+        self.undoable = any(run is not None for _, run in actions)
+        if self.undoable:
+            self.history.append(copy.deepcopy((self.items, self.focus)))
+        back = 0
+        for _, run in actions:
+            if run is not None:
+                run()
+            elif self.history and not (self.one_step_back and back):
+                self.items, self.focus = self.history.pop()
+                back += 1
+        self.lines.append("Done.")
+        self.exchanges[-1][2].append("The user applied the proposal.")
+        if self.open is not None and not any(item["name"] == self.open for item in self.items):
+            self.open = None
+
+
+phone = MadeUpLauncher()
+smoke.step_claude_focus_folder(phone, phone)
+assert phone.items == [{"name": "Maps", "cell": (1, 1)}, {"name": "Photos", "cell": (2, 1)}], phone.items
+assert phone.focus == [] and phone.history == [] and not phone.script and not phone.problems
+assert phone.shots == ["claude-folder-made", "claude-folder-half-hidden", "claude-folder-hidden"], phone.shots
+assert phone.lines.count("Done.") == 5 and phone.lines[-1] == "Nothing is left of it.", phone.lines
+# The focus times ran around the hour of the made-up clock, across midnight.
+assert phone.previews[1] == ["Focus time First, 21:00-02:00, hides 1 app"], phone.previews
+assert phone.previews[4] == ["Take back the last change", "Take back the last change"], phone.previews
+assert MadeUpLauncher(hour="").sh("date +%H") == "\n"
+
+# Each flaw the step is there to catch fails it, with words that say which.
+for flaw, words in (("shows_hidden", "it should show Camera alone"), ("keeps_folder", "without the folder Pair"),
+                    ("pushes", "still the new folder moved what was there"), ("one_step_back", "without the folder Pair")):
+    phone = MadeUpLauncher(**{flaw: True})
+    try:
+        smoke.step_claude_focus_folder(phone, phone)
+        raise AssertionError(f"a launcher with the flaw '{flaw}' passed the step")
+    except smoke.Failed as error:
+        assert words in str(error), (flaw, str(error))
+
+# The request for one more app, on the same launcher: Apply, nothing else moves, Undo with the panel's button.
+phone = MadeUpLauncher()
+smoke.step_claude_request(phone, phone)
+assert phone.items == [{"name": "Maps", "cell": (1, 1)}, {"name": "Photos", "cell": (2, 1)}], phone.items
+assert phone.lines[-2:] == ["Done.", "Taken back."] and phone.history == [], phone.lines
+assert phone.previews == [["Rearrange the home screen: Calendar on the first page"]], phone.previews
+phone = MadeUpLauncher(pushes=True)
+try:
+    smoke.step_claude_request(phone, phone)
+    raise AssertionError("a launcher that pushes an icon away for a new one passed the step")
+except smoke.Failed as error:
+    assert "still the new app moved what was there" in str(error) and "Maps" in str(error), str(error)
+
+# Reading the launcher's description of the phone.
+told = MadeUpLauncher()
+told.items.append({"name": "Pair", "children": ["Calendar", "Camera"], "cell": (0, 0)})
+state = "Earlier in this chat.\n  a9 \"Ghost\"\n\nCurrent state of the phone:\n" + told.state() + "\nThe user's request: tidy up"
+assert smoke.installed_apps(state)[:2] == [("a0", "Calendar"), ("a1", "Camera")] and len(smoke.installed_apps(state)) == 7
+assert smoke.folder_children(state, "Pair") == [("i2", "Calendar"), ("i3", "Camera")], smoke.folder_children(state, "Pair")
+assert smoke.folder_children(state, "Other") is None
+# Clock is the only app that is neither on a page, in the dock nor in a folder.
+assert smoke.unplaced_apps(state, {"Maps", "Photos", "Phone", "Chrome", "Pair"}) == [("a3", "Clock")], smoke.unplaced_apps(state, set())
+assert smoke.unplaced_apps(state, set()) == [("a3", "Clock")]
+before = {"page": [("Maps", (1, 1, 2, 2))], "dock": ["Phone"], "widgets": []}
+assert smoke.moved_by(before, {"page": [("Maps", (1, 1, 2, 2)), ("New", (0, 0, 1, 1))], "dock": ["Phone"], "widgets": []}, "New") == []
+assert len(smoke.moved_by(before, {"page": [("Maps", (3, 3, 4, 4)), ("New", (1, 1, 2, 2))], "dock": ["Chrome"], "widgets": []}, "New")) == 2
+
+print("made-up launcher self-test OK")

@@ -2007,17 +2007,52 @@ def step_claude_setup(d, claude):
     claude.ready = True
 
 
+def current_state(first_text):
+    """The description of the phone in a request, without the chat that came before it."""
+    return first_text.split("Current state of the phone:")[-1]
+
+
+def installed_apps(state):
+    """The installed apps as the description lists them: (a-ref, name)."""
+    return re.findall(r'^  (a\d+) "([^"]+)"', current_state(state), re.M)
+
+
+def unplaced_apps(state, on_home):
+    """Apps that are nowhere on the home screen, not in a folder either, and whose name no other app has."""
+    state = current_state(state)
+    home = state.split("Installed apps")[0]
+    placed = set(re.findall(r"\((a\d+)\)", home))
+    listed = installed_apps(state)
+    names = [name for _, name in listed]
+    return [(ref, name) for ref, name in listed
+            if ref not in placed and name not in on_home and names.count(name) == 1 and f'"{name}"' not in home]
+
+
+def folder_children(state, title):
+    """What the description lists inside a folder of the home screen: (i-ref, name), or None without the folder."""
+    line = re.search(r'^  i\d+ folder "' + re.escape(title) + r'" containing: (.*) (?:at \d+,\d+|in slot \d+)$',
+                     current_state(state), re.M)
+    return re.findall(r'(i\d+) "([^"]+)"', line.group(1)) if line is not None else None
+
+
+def moved_by(before, after, added):
+    """What an arrangement with one more icon changed for the icons that were there before, in words."""
+    changes = []
+    old = sorted(before["page"])
+    new = sorted(entry for entry in after["page"] if entry[0] != added)
+    if new != old:
+        changes.append(f"on the page {[e for e in old if e not in new]} became {[e for e in new if e not in old]}")
+    if after["dock"] != before["dock"]:
+        changes.append(f"the dock {before['dock']} became {after['dock']}")
+    return changes
+
+
 def one_more_app(on_home, picked):
     """Two answers of the stand-in: a tool call that puts one app nobody placed yet on the first page, then words."""
     def place_an_app(request):
-        state = request.first_text
-        listed = re.findall(r'^  (a\d+) "([^"]+)"', state, re.M)
-        placed = set(re.findall(r"\((a\d+)\)", state.split("Installed apps")[0]))
-        names = [name for _, name in listed]
-        for ref, name in listed:
-            if ref not in placed and name not in on_home and names.count(name) == 1:
-                picked["ref"], picked["name"] = ref, name
-                return fake_claude.tool("arrange_home", {"summary": f"{name} on the first page", "pages": [[ref]]})
+        for ref, name in unplaced_apps(request.first_text, on_home):
+            picked["ref"], picked["name"] = ref, name
+            return fake_claude.tool("arrange_home", {"summary": f"{name} on the first page", "pages": [[ref]]})
         raise AssertionError("the state lists no app that is not on the home screen yet")
 
     def after_the_tool(request):
@@ -2035,6 +2070,7 @@ def step_claude_request(d, claude):
     home = d.go_home()
     before = arrangement(home)
     on_home = home.names()
+    room = bool(free_cells(home))
     picked = {}
     words = "put one more app on the first page"
 
@@ -2073,6 +2109,9 @@ def step_claude_request(d, claude):
                          "the note 'Done.' with the Undo button")
     d.wait_home(lambda h: h.page_icon(picked["name"]), f"{picked['name']} on the first page after Apply")
     d.shot("claude-applied")
+    moved = moved_by(before, arrangement(Home(d.dump())), picked["name"])
+    if room and moved:
+        raise Failed(f"the page had a free cell, and still the new app moved what was there: {moved}")
 
     d.tap(panel.undo)
     d.wait_panel(lambda p: p.undo is None and "Taken back." in p.conversation, "the note 'Taken back.'")
@@ -2648,6 +2687,150 @@ def step_claude_focus(d, claude):
     claude.check()
 
 
+def step_claude_focus_folder(d, claude):
+    """A focus time reaches into a folder, hides the folder once all of it is hidden, and Undo brings it all back."""
+    fake = claude.need()
+    home = d.go_home()
+    before = arrangement(home)
+    on_home = home.names()
+    room = bool(free_cells(home))
+    title = "Pair"
+    pair = []
+    hour = int(d.sh("date +%H").strip() or 12)
+    start, end = f"{(hour - 2) % 24:02d}:00", f"{(hour + 3) % 24:02d}:00"
+
+    def queued(count, words):
+        def answer(request):
+            results = request.tool_results
+            if len(results) != count or any("Queued" not in str(r[1]) or r[2] for r in results):
+                raise AssertionError(f"the launcher answered {count} tool calls with {results}")
+            return fake_claude.text(words)
+        return answer
+
+    def proposal(words, preview, done):
+        """Asks, compares the preview, applies, and waits for the note that it is done."""
+        d.ask(words)
+        panel = d.wait_panel(lambda p: p.apply is not None and not p.busy, f"the proposal for '{words}'")
+        claude.check()
+        if panel.preview != preview:
+            raise Failed(f"the preview for '{words}' shows {panel.preview} instead of {preview}")
+        d.tap(panel.apply)
+        d.wait_panel(lambda p: p.conversation.count("Done.") >= done and p.apply is None, f"the note 'Done.' number {done}")
+
+    def in_folder(what):
+        """Opens the folder from the page and says which apps it shows."""
+        now = d.go_home()
+        icon = now.page_icon(title)
+        if icon is None:
+            raise Failed(f"the folder {title} is not on the first page {what}. On the page: {sorted(now.names())}")
+        d.tap(icon)
+        d.wait_home(lambda h: h if h.folder_icons() else None, f"the open folder {what}")
+        time.sleep(1.0)
+        return sorted(n.desc for n in Home(d.dump()).folder_icons())
+
+    # Two apps that are nowhere on the home screen go into a new folder.
+    def make_folder(request):
+        free = unplaced_apps(request.first_text, on_home)
+        if len(free) < 2:
+            raise AssertionError(f"the state lists fewer than two apps that are not on the home screen: {free}")
+        pair[:] = free[:2]
+        return fake_claude.tool("arrange_home", {
+            "summary": "two apps into a folder", "pages": [[{"folder": title, "apps": [ref for ref, _ in pair]}]]})
+
+    fake.expect(make_folder, queued(1, "I would put them into a folder."))
+    d.open_panel(new_chat=True)
+    proposal("put two apps into a folder", ["Rearrange the home screen: two apps into a folder"], 1)
+    d.wait_home(lambda h: h.page_icon(title), f"the folder {title} on the first page")
+    first, second = pair[0][1], pair[1][1]
+    moved = moved_by(before, arrangement(d.go_home()), title)
+    if room and moved:
+        raise Failed(f"the page had a free cell, and still the new folder moved what was there: {moved}")
+    shown = in_folder("after it was made")
+    if shown != sorted([first, second]):
+        raise Failed(f"the folder shows {shown} instead of {first} and {second}")
+    d.shot("claude-folder-made")
+
+    # A focus time for one of the two: the folder stays and shows the other.
+    def hide_first(request):
+        inside = folder_children(request.first_text, title)
+        if inside is None or [name for _, name in inside] != [first, second]:
+            raise AssertionError(f"the state lists the folder with {inside} instead of {first} and {second}")
+        ref = next((ref for ref, name in installed_apps(request.first_text) if name == first), None)
+        if ref is None:
+            raise AssertionError(f"{first} is no longer among the installed apps of the state")
+        return fake_claude.tool("set_focus_time", {"name": "First", "start": start, "end": end, "apps": [ref]})
+
+    fake.expect(hide_first, queued(1, "I would hide the first one."))
+    d.open_panel()
+    proposal("hide the first of them for a few hours", [f"Focus time First, {start}-{end}, hides 1 app"], 2)
+    shown = in_folder(f"while a focus time hides {first}")
+    if shown != [second]:
+        raise Failed(f"the folder shows {shown} while a focus time hides {first}; it should show {second} alone")
+    d.shot("claude-folder-half-hidden")
+
+    # A second focus time for the other one, named by its place in the folder: the folder goes too.
+    def hide_second(request):
+        inside = folder_children(request.first_text, title)
+        if inside is None or [name for _, name in inside] != [first, second]:
+            raise AssertionError(f"with one app hidden the state lists the folder with {inside}")
+        if not re.search(r'^  f\d+ "First" ' + re.escape(f"{start}-{end}") + r" days \[1, 2, 3, 4, 5, 6, 7\] on, apps: \S+$",
+                         current_state(request.first_text), re.M):
+            raise AssertionError("the state does not list the focus time 'First'")
+        return fake_claude.tool("set_focus_time", {"name": "Second", "start": start, "end": end, "apps": [inside[1][0]]})
+
+    fake.expect(hide_second, queued(1, "I would hide the other one too."))
+    d.open_panel()
+    proposal("hide the other one too", [f"Focus time Second, {start}-{end}, hides 1 app"], 3)
+    d.wait_home(lambda h: h if h.page_icon(title) is None else None,
+                f"the first page without the folder {title} while focus times hide all of it")
+    hidden = arrangement(d.go_home())
+    d.shot("claude-folder-hidden")
+    if hidden != before:
+        raise Failed(f"with the folder hidden the home screen differs from before it was made: {hidden} instead of {before}")
+
+    # Taking back the last change ends the second focus time alone.
+    fake.expect(fake_claude.tool("undo_last_change"), queued(1, "I would take that back."))
+    d.open_panel()
+    proposal("take that back", ["Take back the last change"], 4)
+    shown = in_folder("after the second focus time was taken back")
+    if shown != [second]:
+        raise Failed(f"after one step back the folder shows {shown} instead of {second} alone")
+
+    # Two steps back in one go: the first focus time and the folder.
+    def twice(request):
+        state = current_state(request.first_text)
+        if '"Second"' in state.split("Focus times:")[1] or '"First"' not in state.split("Focus times:")[1]:
+            raise AssertionError("after one step back the state does not list exactly the focus time 'First': "
+                                 + state.split("Focus times:")[1][:300])
+        return fake_claude.tools([("undo_last_change", {}), ("undo_last_change", {})])
+
+    fake.expect(twice, queued(2, "I would take the rest back."))
+    d.open_panel()
+    proposal("take the rest back too", ["Take back the last change", "Take back the last change"], 5)
+    d.wait_home(lambda h: h if h.page_icon(title) is None else None, f"the first page without the folder {title}")
+    after = arrangement(d.go_home())
+    if after != before:
+        raise Failed(f"taking everything back left the home screen different: {after} instead of {before}")
+
+    def all_gone(request):
+        state = current_state(request.first_text)
+        times = state.split("Focus times:")[1]
+        if '"First"' in times or '"Second"' in times:
+            raise AssertionError("a focus time is left after everything was taken back: " + times[:300])
+        if folder_children(state, title) is not None:
+            raise AssertionError(f"the folder {title} is still in the state")
+        left = [name for name in (first, second) if name not in [n for _, n in unplaced_apps(state, on_home)]]
+        if left:
+            raise AssertionError(f"still on the home screen after everything was taken back: {left}")
+        return fake_claude.text("Nothing is left of it.")
+
+    fake.expect(all_gone)
+    d.open_panel()
+    d.ask("what is left of it")
+    d.wait_panel(lambda p: not p.busy and "Nothing is left of it." in p.conversation, "the answer about what is left")
+    claude.check()
+
+
 def step_notifications(d, claude):
     """The cleanup: what it counts, what teaches the filter, a rule made by chat, and asking Claude."""
     fake = claude.need()
@@ -2845,6 +3028,7 @@ def main():
         ("Claude: a wallpaper from the photos", lambda: step_claude_wallpaper(d, claude), ON),
         ("Claude: the chat stays when Android rebuilds the home screen", lambda: step_claude_rebuild(d, claude), ON),
         ("Claude: a focus time hides an app, a muddled setting changes nothing", lambda: step_claude_focus(d, claude), ON),
+        ("Claude: a focus time reaches into a folder and hides it once it is empty", lambda: step_claude_focus_folder(d, claude), ON),
         ("Notifications: counting, learning, a rule, asking Claude", lambda: step_notifications(d, claude), ON),
         ("Arrangement survives a restart and an update", lambda: step_restart_and_update(d, apk), ON),
         ("Claude and the cleanup after the update", lambda: step_claude_after_update(d, claude), ON),

@@ -381,6 +381,25 @@ class BuildFilesTest {
     }
 
     @Test
+    fun `the README counts the steps of the emulator test as the test lists them`() {
+        val script = File(repo, "ci/smoke_test.py").readText()
+        val list = script.substringAfter("\n    steps = [\n").substringBefore("\n    ]\n").lines()
+        val steps = list.count { it.trimStart().startsWith("(\"") }
+        assertEquals("a line of the list of steps is no step", list.size, steps)
+        assertTrue("the list of steps was not found", steps > 20)
+        val readme = File(repo, "README.md").readText()
+        assertTrue("the README does not say 'It has $steps steps.'", "It has $steps steps." in readme)
+        // Every step that talks to the stand-in for Claude has its line in the README's list.
+        val withClaude = list.count { "claude)" in it }
+        val words = mapOf(10 to "Ten", 11 to "Eleven", 12 to "Twelve", 13 to "Thirteen", 14 to "Fourteen", 15 to "Fifteen")
+        val opening = "${words[withClaude]} steps are about Claude and the notification cleanup:\n"
+        assertTrue("the README does not say '$opening'", opening in readme)
+        val lines = readme.substringAfter(opening).substringBefore("\nThese steps talk to").lines().filter { it.isNotBlank() }
+        assertEquals(withClaude, lines.size)
+        assertTrue(lines.all { it.startsWith("- ") })
+    }
+
+    @Test
     fun `every script the workflow runs is in the repository`() {
         val text = code(workflow).joinToString("\n")
         val scripts = Regex("\\b(ci/[\\w.-]+\\.(?:py|sh))\\b").findAll(text).map { it.groupValues[1] }.toSet()
