@@ -37,15 +37,21 @@ internal object DropMath {
         (dragged is AppItem || dragged is ShortcutItem) &&
             (occupant is AppItem || occupant is ShortcutItem || occupant is FolderItem)
 
-    /** The target for a point on one grid, given in that grid's own coordinates. */
+    /**
+     * The target for a point on one grid, given in that grid's own coordinates. [hidden] tells
+     * which items are not shown right now, because a focus time hides them. Their cells look
+     * empty and stay theirs: an item let go over one lands next to it and makes no folder with
+     * an icon the user cannot see.
+     */
     fun targetOnGrid(
         layout: HomeLayout, item: HomeItem, container: Container, page: Int, grid: GridShape, x: Float, y: Float,
+        hidden: (HomeItem) -> Boolean = { false },
     ): DropTarget {
         val cell = GridMath.cellAt(
             x, y, grid.paddingLeft, grid.paddingTop, grid.cellWidth, grid.cellHeight, grid.columns, grid.rows,
         )
         val occupant = layout.itemAt(container, page, cell.x, cell.y)
-        if (occupant != null && occupant !== item && canCombine(item, occupant)) {
+        if (occupant != null && occupant !== item && !hidden(occupant) && canCombine(item, occupant)) {
             // Only the middle of an icon means "into a folder". Its rim means "next to it".
             val left = grid.paddingLeft + occupant.x * grid.cellWidth
             val top = grid.paddingTop + occupant.y * grid.cellHeight

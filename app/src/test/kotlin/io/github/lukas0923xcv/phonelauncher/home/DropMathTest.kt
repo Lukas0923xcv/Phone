@@ -64,6 +64,67 @@ class DropMathTest {
     }
 
     @Test
+    fun `an icon a focus time hides is no folder to drop into, the item lands next to it`() {
+        val layout = layout()
+        val unseen = placed(layout, app("unseen"), 1, 1)
+        val held = app("held")
+        val found = DropMath.targetOnGrid(layout, held, Container.DESKTOP, 0, grid, centreX(1), centreY(1)) { it === unseen }
+        val (x, y) = place(found)
+        assertEquals(1, Math.abs(x - 1) + Math.abs(y - 1))
+        assertTrue(DropMath.apply(layout, held, true, found) { })
+        assertEquals(listOf(1, 1), listOf(unseen.x, unseen.y))
+        assertTrue(layout.items.none { it is FolderItem })
+        assertEquals(2, layout.items.size)
+    }
+
+    @Test
+    fun `the same icon takes the item into a folder once nothing hides it`() {
+        val layout = layout()
+        val seen = placed(layout, app("seen"), 1, 1)
+        val found = DropMath.targetOnGrid(layout, app("held"), Container.DESKTOP, 0, grid, centreX(1), centreY(1)) { false }
+        assertSame(seen, (found as DropTarget.Folder).occupant)
+    }
+
+    @Test
+    fun `a folder that a focus time hides whole takes nothing, one that still shows an app does`() {
+        val layout = layout()
+        val unseen = layout.createFolder(placed(layout, app("a"), 0, 0), placed(layout, app("b"), 1, 0), "Unseen")!!
+        val half = layout.createFolder(placed(layout, app("c"), 2, 2), placed(layout, app("d"), 3, 2), "Half")!!
+        val hidden: (HomeItem) -> Boolean = { it === unseen }
+        val overUnseen = DropMath.targetOnGrid(layout, app("held"), Container.DESKTOP, 0, grid, centreX(unseen.x), centreY(unseen.y), hidden)
+        assertTrue(overUnseen is DropTarget.Place)
+        val overHalf = DropMath.targetOnGrid(layout, app("held"), Container.DESKTOP, 0, grid, centreX(half.x), centreY(half.y), hidden)
+        assertSame(half, (overHalf as DropTarget.Folder).occupant)
+    }
+
+    @Test
+    fun `over a hidden icon on a page without a free cell there is no room`() {
+        val layout = layout()
+        val all = (0 until 20).map { placed(layout, app("n$it"), it % 4, it / 4) }
+        val found = DropMath.targetOnGrid(layout, app("held"), Container.DESKTOP, 0, grid, centreX(2), centreY(2)) { it === all[10] }
+        assertSame(DropTarget.Full, found)
+    }
+
+    @Test
+    fun `a hidden icon in the dock keeps its slot and the item takes the next one`() {
+        val layout = layout()
+        val unseen = app("unseen")
+        assertTrue(layout.place(unseen, Container.DOCK, 0, 1, 0))
+        val found = DropMath.targetOnGrid(layout, app("held"), Container.DOCK, 0, dock, 20f + 150, 60f) { it === unseen }
+        val slot = (found as DropTarget.Place).x
+        assertTrue(slot == 0 || slot == 2)
+        assertEquals(Container.DOCK, found.container)
+    }
+
+    @Test
+    fun `the drag asks the home screen which icons a focus time hides`() {
+        val controller = source("DragController.kt")
+        assertTrue("{ host.isHiddenNow(it) }" in controller.substringAfter("DropMath.targetOnGrid("))
+        val activity = source("HomeActivity.kt")
+        assertTrue("override fun isHiddenNow(item: HomeItem): Boolean = isHiddenByFocus(item)" in activity)
+    }
+
+    @Test
     fun `a widget goes into no folder and nothing goes into a widget`() {
         val widget = widget(1, 2, 2)
         assertFalse(DropMath.canCombine(widget, app("a")))

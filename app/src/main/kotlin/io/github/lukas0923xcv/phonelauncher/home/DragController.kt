@@ -49,6 +49,9 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
 
         fun removeFromHome(item: HomeItem)
 
+        /** Whether a focus time keeps this item off the screen right now. */
+        fun isHiddenNow(item: HomeItem): Boolean
+
         /** Appends an empty page for the dragged item. Returns false when the page limit is reached. */
         fun addPageForDrag(): Boolean
 
@@ -174,7 +177,8 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
 
     private fun cellTarget(
         current: DragPayload, container: Container, pageIndex: Int, cells: CellLayout, x: Float, y: Float,
-    ): DropTarget = DropMath.targetOnGrid(host.layout, current.item, container, pageIndex, cells.shape(), x, y)
+    ): DropTarget =
+        DropMath.targetOnGrid(host.layout, current.item, container, pageIndex, cells.shape(), x, y) { host.isHiddenNow(it) }
 
     private fun show(target: DropTarget) {
         val cells = when (target) {

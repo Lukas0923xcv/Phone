@@ -1082,6 +1082,8 @@ class HomeActivity :
 
     private fun isHiddenByFocus(item: HomeItem): Boolean = FocusHide.hides(item, hiddenByFocus)
 
+    override fun isHiddenNow(item: HomeItem): Boolean = isHiddenByFocus(item)
+
     private fun takeAppList() {
         if (app.layouts.isFresh) fillDockOnFirstRun()
         refreshDrawerApps()
