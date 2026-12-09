@@ -595,8 +595,9 @@ class Shade(smoke.Device):
             assert y1 == y2 == 610, command
             # Not from the edge of the screen, where a swipe means "back" with gesture navigation.
             assert 60 < x1 < self.width - 60, command
-            far_enough = abs(x2 - x1) >= self.width * 0.6 and millis >= self.needs_millis
-            if self.expanded and self.showing and not self.stuck and far_enough:
+            # Far enough for the row to count as moved, or quick enough to be thrown out.
+            counts = (abs(x2 - x1) >= self.width * 0.6 or millis <= 300) and millis >= self.needs_millis
+            if self.expanded and self.showing and not self.stuck and counts:
                 if self.lose > 0:
                     self.lose -= 1
                 else:
@@ -641,15 +642,22 @@ shade = Shade(gone_by_itself=True)
 shade.swipe_notification_away("smoke_tag", "Weekly digest")
 assert shade.swipes == [] and not shade.expanded
 
-# One that will not go fails after four tries from both sides, with what the shade showed.
+# One that will not go fails after every kind of swipe was tried from both sides, with what the shade showed.
 shade = Shade(stuck=True)
 try:
     shade.swipe_notification_away("smoke_tag", "Weekly digest")
     raise AssertionError("a notification that stays must fail the step")
 except smoke.Failed as error:
     assert "could not be swiped away" in str(error) and "Weekly digest" in str(error), str(error)
-assert len(shade.swipes) == 4 and not shade.expanded
-assert [start < end for start, end in shade.swipes] == [True, False, True, False], shade.swipes
+assert len(shade.swipes) == len(smoke.NOTIFICATION_SWIPES) == 6 and not shade.expanded
+assert [start < end for start, end in shade.swipes] == [True, False] * 3, shade.swipes
+assert shade.millis == [1500, 2500, 200, 200, 3500, 4500], shade.millis
+# The two quick ones start on the title, the slow ones near a side.
+assert [start for start, _ in shade.swipes] == [129, 950, 440, 440, 129, 950], shade.swipes
+# Each try that did nothing says where the finger went and what the row did.
+stayed = [line for line in shade.events if "left the notification" in line]
+assert len(stayed) == 6 and all("its row lies where it was" in line and "Weekly digest" in line for line in stayed), stayed
+assert "from x=129 to x=1075 over 1500 ms" in stayed[0], stayed[0]
 
 # Three lost swipes in a row are still survived.
 shade = Shade(lose=3)
@@ -657,18 +665,22 @@ shade.swipe_notification_away("smoke_tag", "Weekly digest")
 assert not shade.showing and len(shade.swipes) == 4
 assert shade.swipe_repeats == 3 and any("went at swipe 4" in line for line in shade.events), shade.events
 
-# Every swipe is slow enough for the row to follow the finger, and each one slower than the one before.
-assert shade.millis == list(smoke.NOTIFICATION_SWIPE_MILLIS) and shade.millis == sorted(set(shade.millis)), shade.millis
-assert shade.millis[0] >= 1000, shade.millis
-# A phone that needs a slower swipe gets one, and the summary can say how many did nothing.
+# The first two tries are slow enough for the row to follow the finger.
+assert all(millis >= 1000 for _, _, millis in smoke.NOTIFICATION_SWIPES[:2])
+# A phone that needs a slower swipe than the first ones gets one, and the summary can say how many did nothing.
 shade = Shade(needs_millis=3000)
 shade.swipe_notification_away("smoke_tag", "Weekly digest")
-assert not shade.showing and shade.millis == [1500, 2500, 3500] and shade.swipe_repeats == 2, (shade.millis, shade.swipe_repeats)
-assert sum("left the notification" in line for line in shade.events) == 2, shade.events
+assert not shade.showing and shade.millis == [1500, 2500, 200, 200, 3500] and shade.swipe_repeats == 4, (shade.millis, shade.swipe_repeats)
+assert sum("left the notification" in line for line in shade.events) == 4, shade.events
 # One swipe that works is not counted and not logged.
 shade = Shade()
 shade.swipe_notification_away("smoke_tag", "Weekly digest")
 assert shade.swipe_repeats == 0 and shade.events == [] and shade.millis == [1500], (shade.events, shade.millis)
+# The banner of a new notification is waited out before the shade opens.
+started = clock.time()
+shade = Shade()
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert clock.time() - started >= smoke.HEADS_UP_SECONDS
 
 # Lines of the device's log, and how often Android rebuilt the app's screens.
 class Logged(smoke.Device):

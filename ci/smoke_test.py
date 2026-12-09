@@ -52,8 +52,18 @@ DRAG_HOLD = 1.2
 # How often one drag is tried, and how many repeats a whole run may need before it fails.
 DRAG_TRIES = 3
 MAX_DRAG_REPEATS = 3
-# How long each try at swiping a notification away takes, in milliseconds.
-NOTIFICATION_SWIPE_MILLIS = (1500, 2500, 3500, 4500)
+# The tries at swiping a notification away: where the finger goes down (a part of the width, or
+# "title" for the middle of the notification's title), which side it moves to, and the milliseconds.
+NOTIFICATION_SWIPES = (
+    (0.12, 1, 1500),
+    (0.88, 0, 2500),
+    ("title", 1, 200),
+    ("title", 0, 200),
+    (0.12, 1, 3500),
+    (0.88, 0, 4500),
+)
+# How long Android shows a new notification as a banner at the top of the screen.
+HEADS_UP_SECONDS = 6
 
 # The emulator counts as busy while more than this many processes want a processor at once,
 # averaged over the last minute.
@@ -1119,11 +1129,14 @@ class Device:
         Android removes a row that was let go more than about half its width from where it lay,
         or that was still moving fast. On a slow emulator a quick swipe arrives as two or three
         points: the row has then moved too little, its speed cannot be told, and it springs back.
-        So the swipe is slow enough for the row to follow the finger all the way, and slower
-        again each time it did nothing.
+        So the first tries are slow enough for the row to follow the finger all the way. On one
+        emulator a row still stayed after four slow swipes, so quick ones from the title follow,
+        and every try that did nothing is logged with what the row did.
         """
         seen = ""
-        for attempt, millis in enumerate(NOTIFICATION_SWIPE_MILLIS):
+        # While a new notification still shows as a banner at the top, its row in the shade is not at rest.
+        time.sleep(HEADS_UP_SECONDS)
+        for attempt, (origin, target, millis) in enumerate(NOTIFICATION_SWIPES):
             if f"|{tag}|" not in self.active_notifications():
                 return
             self.sh("cmd statusbar expand-notifications")
@@ -1136,12 +1149,10 @@ class Device:
                 self.sh("cmd statusbar collapse")
                 time.sleep(1)
                 continue
-            y = node.center()[1]
-            # Most of the width, alternating sides. Not from the very edge, where a swipe means "back".
-            if attempt % 2 == 0:
-                start, end = int(self.width * 0.12), self.width - 5
-            else:
-                start, end = int(self.width * 0.88), 5
+            x, y = node.center()
+            # Never from the very edge of the screen, where a swipe means "back".
+            start = x if origin == "title" else int(self.width * origin)
+            end = self.width - 5 if target > 0.5 else 5
             self.sh(f"input swipe {start} {y} {end} {y} {millis}")
             # The row first slides out, and only then Android takes the notification away. Closing
             # the shade before that would put it back.
@@ -1151,15 +1162,31 @@ class Device:
                 if f"|{tag}|" not in self.active_notifications():
                     gone = True
                     break
+            if not gone:
+                self.log(f"a swipe from x={start} to x={end} over {millis} ms left the notification '{title}': "
+                         + self.row_after_swipe(title, node))
             self.sh("cmd statusbar collapse")
             time.sleep(1)
             if gone:
                 if attempt:
                     self.swipe_repeats += attempt
-                    self.log(f"the notification '{title}' went at swipe {attempt + 1}, over {millis} ms")
+                    self.log(f"the notification '{title}' went at swipe {attempt + 1}, from x={start} over {millis} ms")
                 return
-            self.log(f"a swipe over {millis} ms left the notification '{title}' where it was")
         raise Failed(f"the notification '{title}' could not be swiped away. In the shade: {seen[:400]}")
+
+    def row_after_swipe(self, title, before):
+        """What a notification that stayed looks like right after the swipe, for the log."""
+        nodes = self.dump()
+        now = next((n for n in nodes if n.text == title and n.pkg != APP_ID), None)
+        if now is None:
+            return "its row is not on screen any more, though Android still lists it"
+        moved = now.box[0] - before.box[0]
+        where = "its row lies where it was" if abs(moved) < 8 else f"its row lies {moved} pixels to the side"
+        row = now
+        while row.parent is not None and row.parent.box[2] - row.parent.box[0] < self.width * 0.98:
+            row = row.parent
+        around = " | ".join(t for t in (n.text or n.desc for n in row.walk()) if t)
+        return f"{where}. The row shows: {around[:200]}"
 
 
 class ClaudeTest:
