@@ -4,6 +4,21 @@ package io.github.lukas0923xcv.phonelauncher.apps
 internal object AppListMath {
 
     /**
+     * The order of the app list: by name the way the phone's language sorts it, with capital
+     * letters and small ones together. Apps with the same name follow their [key], so the order
+     * never depends on the order Android happened to list them in.
+     */
+    fun <T> byName(collator: Comparator<Any>, label: (T) -> String, key: (T) -> String): Comparator<T> =
+        Comparator { a, b ->
+            val byLabel = collator.compare(label(a), label(b))
+            if (byLabel != 0) byLabel else key(a).compareTo(key(b))
+        }
+
+    /** The collator for [byName]: accents count, capital letters do not. */
+    fun collator(locale: java.util.Locale = java.util.Locale.getDefault()): Comparator<Any> =
+        java.text.Collator.getInstance(locale).apply { strength = java.text.Collator.SECONDARY }
+
+    /**
      * What the app list shows for a search: the best matches first, and within one kind of match
      * the order the apps already had. [query] and the labels are normalized by [SearchUtil].
      */

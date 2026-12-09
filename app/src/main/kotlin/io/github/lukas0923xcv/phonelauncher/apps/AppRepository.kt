@@ -12,7 +12,6 @@ import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import android.util.Log
-import java.text.Collator
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -136,12 +135,7 @@ class AppRepository(context: Context) {
                 result.add(AppEntry(info.componentName, user, serial, label ?: info.componentName.packageName))
             }
         }
-        val collator = Collator.getInstance()
-        collator.strength = Collator.SECONDARY
-        result.sortWith { a, b ->
-            val byLabel = collator.compare(a.label, b.label)
-            if (byLabel != 0) byLabel else a.key.compareTo(b.key)
-        }
+        result.sortWith(AppListMath.byName(AppListMath.collator(), { it.label }, { it.key }))
         return result
     }
 
