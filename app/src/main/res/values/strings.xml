@@ -138,6 +138,11 @@
     <string name="assistant_apply">Apply</string>
     <string name="assistant_undo">Undo</string>
     <string name="assistant_mic">Speak</string>
+    <string name="assistant_attach">Attach a picture</string>
+    <string name="assistant_remove_picture">Remove this picture</string>
+    <string name="assistant_attached_line">[Picture %1$s]</string>
+    <string name="assistant_too_many_pictures">At most %1$d pictures per message</string>
+    <string name="assistant_no_picker">No app was found to choose a picture with</string>
     <string name="assistant_send">Send</string>
     <string name="assistant_thinking">Claude is working on it</string>
     <string name="assistant_nothing">Claude had no answer to that.</string>
@@ -164,6 +169,7 @@
     <string name="plan_hide">Hide from the app list: %1$s</string>
     <string name="plan_unhide">Show in the app list again: %1$s</string>
     <string name="plan_wallpaper">Set the wallpaper: %1$s</string>
+    <string name="plan_picture">your picture %1$s</string>
     <string name="plan_photo_access">Ask for access to your photos</string>
     <string name="plan_rule_remove">New rule, remove: %1$s</string>
     <string name="plan_rule_keep">New rule, always keep: %1$s</string>

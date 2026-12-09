@@ -15,7 +15,30 @@ class FakeClaude : Conversation.Transport {
     class Request(val model: ClaudeClient.Model, val system: String, val messages: JSONArray, val tools: JSONArray) {
         val toolNames: List<String> get() = (0 until tools.length()).map { tools.getJSONObject(it).getString("name") }
         fun message(index: Int): JSONObject = messages.getJSONObject(index)
-        val firstText: String get() = message(0).getString("content")
+        /** The text of the first message, without the pictures and the lines that name them. */
+        val firstText: String get() = textOf(message(0))
+
+        /** The pictures in the first message, in order: the ref line before each, and the picture itself. */
+        val firstPictures: List<Pair<String, JSONObject>> get() {
+            val content = message(0).optJSONArray("content") ?: return emptyList()
+            val out = ArrayList<Pair<String, JSONObject>>()
+            for (i in 0 until content.length()) {
+                val block = content.getJSONObject(i)
+                if (block.getString("type") != "image") continue
+                val label = if (i > 0) content.getJSONObject(i - 1).optString("text") else ""
+                out += label to block
+            }
+            return out
+        }
+
+        private fun textOf(message: JSONObject): String {
+            val content = message.opt("content")
+            if (content is String) return content
+            val blocks = content as? JSONArray ?: return ""
+            val texts = (0 until blocks.length()).map { blocks.getJSONObject(it) }.filter { it.getString("type") == "text" }
+            // The last text block holds the message; the ones before name the pictures.
+            return texts.lastOrNull()?.getString("text").orEmpty()
+        }
         val lastMessage: JSONObject get() = message(messages.length() - 1)
     }
 

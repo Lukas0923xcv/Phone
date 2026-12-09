@@ -3,6 +3,7 @@ package io.github.lukas0923xcv.phonelauncher.ai
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.InputType
@@ -20,6 +21,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -31,7 +33,8 @@ import io.github.lukas0923xcv.phonelauncher.ui.roundedBackground
 
 /**
  * The Claude panel over the home screen: the conversation, the preview of what Claude wants to do
- * with Apply and Cancel, and the input row with the microphone.
+ * with Apply and Cancel, the pictures chosen for the next message, and the input row with the
+ * picture button and the microphone.
  */
 class AssistantPanel(context: Context) : FrameLayout(context) {
 
@@ -43,6 +46,8 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
         fun onAssistantUndo()
         fun onAssistantClose()
         fun onAssistantNewChat()
+        fun onAssistantAttach()
+        fun onAssistantRemovePicture(index: Int)
     }
 
     var host: Host? = null
@@ -61,6 +66,10 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
     private val busyText = TextView(context)
     private val input = PlainEditText(context)
     private val transcript = SpannableStringBuilder()
+    private val attachedRow = LinearLayout(context)
+
+    /** Whether pictures wait for the next message, which may then go without words. */
+    private var hasAttached = false
 
     /** The height between the status bar and the keyboard or navigation bar, from the last insets. */
     private var availableHeight = 0
@@ -157,8 +166,19 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
         undoButton.setOnClickListener { host?.onAssistantUndo() }
         card.addView(undoButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { gravity = Gravity.END })
 
+        attachedRow.orientation = LinearLayout.HORIZONTAL
+        attachedRow.visibility = View.GONE
+        card.addView(attachedRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+
         val row = LinearLayout(context)
         row.gravity = Gravity.CENTER_VERTICAL
+        val attach = ImageButton(context).apply {
+            setImageResource(android.R.drawable.ic_menu_gallery)
+            contentDescription = context.getString(R.string.assistant_attach)
+            setBackgroundColor(0)
+            setOnClickListener { host?.onAssistantAttach() }
+        }
+        row.addView(attach, LinearLayout.LayoutParams(dp(44), dp(48)))
         input.setHint(R.string.assistant_hint)
         input.setTextColor(onSurface)
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -204,7 +224,7 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
 
     private fun send() {
         val text = input.text.toString().trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() && !hasAttached) return
         // Emptying the text in place keeps the keyboard attached to the field.
         input.text.clear()
         textChangedFromOutside()
@@ -383,5 +403,28 @@ class AssistantPanel(context: Context) : FrameLayout(context) {
 
     fun showUndo(show: Boolean) {
         undoButton.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * Shows the pictures chosen for the next message as small previews, in order. A preview that
+     * is not loaded yet, or cannot be, is a plain square. A tap on one takes it off again.
+     */
+    fun showAttached(previews: List<Bitmap?>) {
+        attachedRow.removeAllViews()
+        hasAttached = previews.isNotEmpty()
+        previews.forEachIndexed { index, preview ->
+            val view = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = roundedBackground(context.getColor(R.color.surface_variant), dp(8).toFloat())
+                clipToOutline = true
+                if (preview != null) setImageBitmap(preview)
+                contentDescription = context.getString(R.string.assistant_remove_picture)
+                setOnClickListener { host?.onAssistantRemovePicture(index) }
+            }
+            attachedRow.addView(view, LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(8) })
+        }
+        attachedRow.visibility = if (hasAttached) View.VISIBLE else View.GONE
+        applyInsetsLater()
+        keepInputReady()
     }
 }

@@ -55,7 +55,7 @@ class AssistantSessionTest {
         chat.undoable = 77
         chat.undoShown = true
         chat.busy = true
-        chat.waiting.addLast("and then")
+        chat.waiting.addLast(ChatState.Sent("and then"))
         chat.lastRequest = "use the green photo"
         chat.repeatAfterPhotoAccess = "use the green photo"
         chat.clear()

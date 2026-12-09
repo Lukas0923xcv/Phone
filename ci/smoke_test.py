@@ -195,6 +195,9 @@ class Panel:
         def button(label):
             return next((n for n in own if n.cls == "android.widget.Button" and n.text == label), None)
 
+        self.attach = next((n for n in own if n.desc == "Attach a picture"), None)
+        # The pictures chosen for the next message, as small previews in order.
+        self.pictures = [n for n in own if n.desc == "Remove this picture"]
         self.apply = button("Apply")
         self.cancel = button("Cancel")
         self.undo = button("Undo")
@@ -213,6 +216,36 @@ class Panel:
         lower = self.conversation.lower()
         position = lower.rfind(request.lower())
         return self.conversation[position + len(request):] if position >= 0 else ""
+
+
+# Android's photo picker lives in one of these packages, depending on the version and the image.
+PICKER_PACKAGES = ("photopicker", "providers.media", "documentsui")
+
+
+def in_picker(node):
+    return any(part in node.pkg for part in PICKER_PACKAGES)
+
+
+def photo_cells(nodes, width):
+    """The photos in Android's photo picker, newest first: the grid runs from the top left.
+
+    The picker differs between versions, so a photo is anything in the picker's package that is
+    about square, at most about half the screen wide, and called a photo or drawn as a picture.
+    """
+    cells = []
+    for node in nodes:
+        if not in_picker(node):
+            continue
+        w, h = node.box[2] - node.box[0], node.box[3] - node.box[1]
+        if w < 60 or h < 60 or w > width * 0.6 or not 0.7 <= w / h <= 1.43:
+            continue
+        words = f"{node.desc} {node.text}".lower()
+        if "photo" in words or "image" in words or node.cls.endswith("ImageView"):
+            cells.append(node)
+    # A photo described by a parent and drawn by its child counts once: the outer one is tapped.
+    outer = [c for c in cells if not any(o is not c and o.contains(c.center()) and o.box != c.box
+                                         and (o.box[2] - o.box[0]) >= (c.box[2] - c.box[0]) for o in cells)]
+    return sorted(outer, key=lambda n: (n.box[1], n.box[0]))
 
 
 def write_png(path, width, height, colour):
@@ -2481,6 +2514,149 @@ def step_claude_wallpaper(d, claude):
     d.shot("claude-wallpaper")
 
 
+def pick_newest_photo(d):
+    """Taps the newest photo in Android's photo picker, and its button to confirm where there is one."""
+    nodes = []
+    deadline = time.time() + 40
+    cells = []
+    while time.time() < deadline:
+        nodes = d.dump()
+        d.dismiss_not_responding(nodes)
+        cells = photo_cells(nodes, d.width)
+        if cells:
+            break
+        time.sleep(0.7)
+    if not cells:
+        d.shot("photo-picker-unknown")
+        picker = sorted({n.pkg for n in nodes if in_picker(n)})
+        raise Failed(f"found no photo in Android's photo picker (packages {picker}). On screen: {d.texts(nodes)}")
+    d.log(f"the photo picker shows {len(cells)} photos; the first: '{cells[0].desc or cells[0].text}' at {cells[0].box}")
+    d.shot("photo-picker")
+    d.tap(cells[0])
+    # A picker that waits for a confirmation shows a button for it.
+    time.sleep(1.5)
+    nodes = d.dump()
+    confirm = next((n for n in nodes if in_picker(n) and n.text.lower() in ("add", "done", "select", "hinzufügen", "fertig")
+                    and (n.clickable or n.cls.endswith("Button"))), None)
+    if confirm is not None:
+        d.log(f"the photo picker wants a confirmation: '{confirm.text}'")
+        d.tap(confirm)
+
+
+def step_claude_picture(d, claude):
+    """A picture from Android's photo picker goes with the message. Claude gets it shrunk to the size
+    it reads, with its ref; it becomes the wallpaper on Apply and goes along with the next request."""
+    fake = claude.need()
+    orange = (235, 120, 20)
+    name = "smoke_orange.png"
+    path = os.path.join(d.out_dir, name)
+    # Larger than Claude reads, so the launcher has to scale it down: 2000 x 3000 pixels.
+    write_png(path, 2000, 3000, orange)
+    d.adb("push", path, f"/sdcard/Pictures/{name}")
+    # Today's date, so it is the newest photo and comes first in the picker.
+    d.sh(f"touch /sdcard/Pictures/{name}")
+    d.sh(f"content call --uri content://media --method scan_file --arg /sdcard/Pictures/{name}")
+    d.sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/{name}")
+    try:
+        d.wait_until(lambda: name in d.sh("content query --uri content://media/external/images/media --projection _display_name"),
+                     "Android to list the test picture", timeout=40)
+    except Failed:
+        raise Skipped("this emulator did not take the test picture into its gallery")
+
+    words = "make this my wallpaper"
+    sizes = []
+
+    def looks(request):
+        pictures = request.pictures
+        if [label for label, _ in pictures] != ["Picture P1:"]:
+            raise AssertionError(f"the request holds these pictures: {[label for label, _ in pictures]}")
+        size = fake_claude.jpeg_size(pictures[0][1])
+        sizes.append(size)
+        if size is None:
+            raise AssertionError("the picture is not a JPEG")
+        width, height = size
+        # 2000 x 3000 scaled to at most 1.15 megapixels: about 875 x 1313. Not the 720 x 1280 test photos.
+        if max(size) > 1568 or width * height > 1_150_000 or abs(width / height - 2 / 3) > 0.02 or height < 1200:
+            raise AssertionError(f"the picture arrived at {width} x {height}")
+        if "The user attached picture P1 to this request." not in request.first_text:
+            raise AssertionError(f"the text does not name the picture: {request.first_text[-300:]}")
+        if request.user_request != words:
+            raise AssertionError(f"the request reads {request.user_request!r}")
+        return fake_claude.tool("use_picture_as_wallpaper", {"picture": "P1", "target": "home"})
+
+    def queued(request):
+        result = str(request.tool_results[0][1])
+        if "Queued" not in result:
+            raise AssertionError(f"the launcher told Claude: {result}")
+        return fake_claude.text("It is orange. Apply makes it your wallpaper.")
+
+    fake.expect(looks, queued)
+    panel = d.open_panel(new_chat=True)
+    if panel.attach is None:
+        raise Failed("the panel has no button to attach a picture")
+    d.tap(panel.attach)
+    pick_newest_photo(d)
+    panel = d.wait_panel(lambda p: len(p.pictures) == 1, "the chosen picture in the panel", timeout=40)
+    d.shot("claude-picture-attached")
+    d.ask(words)
+    panel = d.wait_panel(lambda p: p.apply is not None and not p.busy, "the proposal for the picture", timeout=60)
+    claude.check()
+    d.log(f"the picture reached Claude at {sizes[0][0]} x {sizes[0][1]} pixels")
+    if "[Picture P1]" not in panel.conversation:
+        raise Failed(f"the chat does not show that a picture went with the request: {panel.conversation[-200:]}")
+    if panel.pictures:
+        raise Failed("the picture is still waiting in the panel after it was sent")
+    if not any("your picture P1" in line for line in panel.preview):
+        raise Failed(f"the preview shows {panel.preview}")
+    d.shot("claude-picture-proposal")
+    d.tap(panel.apply)
+    d.wait_panel(lambda p: "The new wallpaper appears in a moment" in p.conversation, "the note that the wallpaper follows")
+
+    home = d.go_home()
+    cells = free_cells(home)
+    if d.pixels() is None or not cells:
+        d.log("the screen cannot be read as a picture here, so the wallpaper's colour was not checked")
+    else:
+        def orange_behind_the_icons():
+            screen = d.pixels()
+            return screen is not None and any(close_to(pixel(screen, x, y), orange) for x, y in cells)
+
+        try:
+            d.wait_until(orange_behind_the_icons, "the attached picture as the wallpaper", timeout=40)
+        except Failed:
+            screen = d.pixels()
+            seen = [pixel(screen, x, y) for x, y in cells[:6]] if screen else []
+            raise Failed(f"the wallpaper is not the attached picture. Colours at free places: {seen}, wanted about {orange}")
+        d.shot("claude-picture-wallpaper")
+
+    # The next request: the picture goes along again, and one chosen and taken off again does not.
+    def follow_up(request):
+        labels = [label for label, _ in request.pictures]
+        if labels != ["Picture P1:"]:
+            raise AssertionError(f"the follow-up holds these pictures: {labels}")
+        text = request.first_text
+        if "Shown above again from earlier in this chat: P1." not in text or "The user attached" in text:
+            raise AssertionError(f"the follow-up describes its pictures so: {text[-300:]}")
+        if f"User: {words} [attached P1]" not in text:
+            raise AssertionError("the earlier request is not in the chat with its picture")
+        return fake_claude.text("It was orange.")
+
+    fake.expect(follow_up)
+    panel = d.open_panel()
+    if "[Picture P1]" not in panel.conversation:
+        raise Failed("the chat with the picture is gone after a trip to the home screen")
+    d.tap(panel.attach)
+    pick_newest_photo(d)
+    panel = d.wait_panel(lambda p: len(p.pictures) == 1, "the picture chosen a second time", timeout=40)
+    d.tap(panel.pictures[0])
+    d.wait_panel(lambda p: not p.pictures, "the panel without the picture after a tap on it")
+    d.ask("what colour was it")
+    d.wait_panel(lambda p: "It was orange." in p.conversation and not p.busy, "the answer to the follow-up", timeout=60)
+    claude.check()
+    if fake.chats and len(fake.chats[-1].pictures) != 1:
+        raise Failed("the picture taken off again went to Claude anyway")
+
+
 def step_claude_rebuild(d, claude):
     """Android builds the home screen anew while the panel is open, as it does when the dark theme
     or the system colours change. The chat, words not sent yet, a running request, a proposal and
@@ -3038,6 +3214,7 @@ def main():
         ("Claude: refusals in plain words, New chat", lambda: step_claude_errors(d, claude), ON),
         ("Claude: typing, deleting, sending while Claude answers", lambda: step_claude_typing(d, claude), ON),
         ("Claude: a wallpaper from the photos", lambda: step_claude_wallpaper(d, claude), ON),
+        ("Claude: a picture from the photo picker, seen by Claude and made the wallpaper", lambda: step_claude_picture(d, claude), ON),
         ("Claude: the chat stays when Android rebuilds the home screen", lambda: step_claude_rebuild(d, claude), ON),
         ("Claude: a focus time hides an app, a muddled setting changes nothing", lambda: step_claude_focus(d, claude), ON),
         ("Claude: a focus time reaches into a folder and hides it once it is empty", lambda: step_claude_focus_folder(d, claude), ON),

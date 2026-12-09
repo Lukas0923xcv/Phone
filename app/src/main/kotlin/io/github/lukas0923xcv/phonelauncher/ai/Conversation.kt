@@ -12,6 +12,10 @@ import org.json.JSONObject
  * earlier request is sent again in its original form. The API ties the reasoning inside an answer
  * to the exact tool list and messages it was made with and rejects it as soon as either differs,
  * which a chat that moves between two models with different tools cannot rule out.
+ *
+ * Pictures the user attached go into that first message ahead of its text, each after a line with
+ * its ref. The newest [MAX_PICTURES] of the chat go along with every later request too, so that
+ * "make that the wallpaper" still has the picture to look at.
  */
 class Conversation(
     private val system: String,
@@ -29,11 +33,17 @@ class Conversation(
 
     class Outcome(val reply: String, val usedStrongModel: Boolean)
 
-    private class Exchange(val request: String, val reply: String, val calls: List<String>) {
+    /** A picture the user attached, as the API takes it. [ref] names it in the chat: P1, P2 and so on. */
+    class Picture(val ref: String, val mediaType: String, val data: String)
+
+    private class Exchange(val request: String, val reply: String, val calls: List<String>, val pictures: List<String>) {
         val notes = ArrayList<String>()
     }
 
     private val exchanges = ArrayList<Exchange>()
+
+    /** The newest pictures of the chat, oldest first. */
+    private val pictures = ArrayList<Picture>()
 
     /** Notes that arrived before the first request of a chat, such as an undo right after "New chat". */
     private val looseNotes = ArrayList<String>()
@@ -44,7 +54,11 @@ class Conversation(
     fun reset() {
         exchanges.clear()
         looseNotes.clear()
+        pictures.clear()
     }
+
+    /** The refs of the pictures that go along with the next request, oldest first. */
+    val pictureRefs: List<String> @Synchronized get() = pictures.map { it.ref }
 
     /** Records what the user did with the last proposal: applied it, dropped it, took it back. */
     @Synchronized
@@ -56,19 +70,22 @@ class Conversation(
     /**
      * Blocks on the network. Throws [ClaudeClient.ClaudeException]. A request that fails leaves the
      * chat as it was before it. [onRestart] is called when the request starts over on the stronger
-     * model, so the caller can drop what the fast model had queued.
+     * model, so the caller can drop what the fast model had queued. [attached] are the pictures
+     * that come with this request.
      */
     fun ask(
         transport: Transport,
         request: String,
         state: String,
         handler: ToolHandler,
+        attached: List<Picture> = emptyList(),
         onRestart: () -> Unit = {},
     ): Outcome {
-        val first = firstMessage(request, state)
+        val shown = synchronized(this) { (pictures + attached).takeLast(MAX_PICTURES) }
+        val first = firstMessage(request, state, attached.map { it.ref }, shown.map { it.ref })
         var model = ClaudeClient.Model.FAST
         var tools = toolsFor(model)
-        var messages = JSONArray().put(ClaudeClient.userText(first))
+        var messages = JSONArray().put(opening(first, shown))
         var usedStrong = false
         var reply = ""
         var calls = ArrayList<String>()
@@ -102,7 +119,7 @@ class Conversation(
                 // The same request again, from the start, on the stronger model. The fast model's turns are dropped.
                 model = ClaudeClient.Model.STRONG
                 tools = toolsFor(model)
-                messages = JSONArray().put(ClaudeClient.userText(first))
+                messages = JSONArray().put(opening(first, shown))
                 usedStrong = true
                 reply = ""
                 calls = ArrayList()
@@ -131,36 +148,81 @@ class Conversation(
             messages.put(JSONObject().put("role", "user").put("content", results))
         }
         synchronized(this) {
-            exchanges.add(Exchange(request, reply, calls))
+            exchanges.add(Exchange(request, reply, calls, attached.map { it.ref }))
             while (exchanges.size > MAX_EXCHANGES) exchanges.removeAt(0)
+            pictures.addAll(attached)
+            while (pictures.size > MAX_PICTURES) pictures.removeAt(0)
         }
         return Outcome(reply, usedStrong)
     }
 
-    /** The message every request starts with: the chat so far as plain text, the state, the request. */
+    /**
+     * The text every request starts with: the chat so far as plain text, the state, the request.
+     * [attached] are the refs of the pictures that come with the request, [shown] those of all
+     * pictures in the message, the attached ones included.
+     */
     @Synchronized
-    internal fun firstMessage(request: String, state: String): String {
+    internal fun firstMessage(
+        request: String,
+        state: String,
+        attached: List<String> = emptyList(),
+        shown: List<String> = attached,
+    ): String {
         val out = StringBuilder()
         if (exchanges.isNotEmpty() || looseNotes.isNotEmpty()) {
             out.append("Earlier in this chat, oldest first. These requests are dealt with. They are here so you ")
                 .append("know what words like \"it\", \"again\" or \"instead\" refer to. Refs from back then may be out of date.\n")
             for (note in looseNotes) out.append('(').append(note).append(")\n")
             for (e in exchanges) {
-                out.append("User: ").append(e.request.take(MAX_TEXT_CHARS)).append('\n')
+                out.append("User: ").append(e.request.take(MAX_TEXT_CHARS))
+                if (e.pictures.isNotEmpty()) out.append(" [attached ").append(e.pictures.joinToString(", ")).append(']')
+                out.append('\n')
                 if (e.reply.isNotBlank()) out.append("You: ").append(e.reply.take(MAX_TEXT_CHARS)).append('\n')
                 for (call in e.calls) out.append("(You called ").append(call).append(")\n")
                 for (note in e.notes) out.append('(').append(note).append(")\n")
             }
             out.append('\n')
         }
-        out.append("Current state of the phone:\n").append(state).append("\nThe user's request: ").append(request)
+        out.append("Current state of the phone:\n").append(state)
+        val earlier = shown.filter { it !in attached }
+        if (attached.isNotEmpty()) {
+            out.append("\nThe user attached ").append(if (attached.size == 1) "picture " else "pictures ")
+                .append(attached.joinToString(", ")).append(" to this request. They are shown above, each after its ref.")
+        }
+        if (earlier.isNotEmpty()) {
+            out.append("\nShown above again from earlier in this chat: ").append(earlier.joinToString(", ")).append('.')
+        }
+        out.append("\nThe user's request: ").append(request.ifBlank { if (attached.isNotEmpty()) NO_WORDS else request })
         return out.toString()
+    }
+
+    /** The first message of a request: its text alone, or each picture after a line with its ref and then the text. */
+    internal fun opening(first: String, shown: List<Picture>): JSONObject {
+        if (shown.isEmpty()) return ClaudeClient.userText(first)
+        val content = JSONArray()
+        for (picture in shown) {
+            content.put(JSONObject().put("type", "text").put("text", "Picture ${picture.ref}:"))
+            content.put(
+                JSONObject().put("type", "image").put(
+                    "source",
+                    JSONObject().put("type", "base64").put("media_type", picture.mediaType).put("data", picture.data),
+                ),
+            )
+        }
+        content.put(JSONObject().put("type", "text").put("text", first))
+        return JSONObject().put("role", "user").put("content", content)
     }
 
     companion object {
         const val MAX_ROUNDS = 8
         const val MAX_EXCHANGES = 10
         const val ESCALATE = "use_stronger_model"
+
+        /** At most this many pictures go along with one request: the newest of the chat. */
+        const val MAX_PICTURES = 3
+
+        /** What stands for the request when the user sent pictures without words. */
+        const val NO_WORDS = "(no words, only the attached pictures)"
         private const val MAX_TEXT_CHARS = 1200
         private const val MAX_CALL_CHARS = 400
         private const val MAX_RESULT_CHARS = 200

@@ -34,6 +34,10 @@ PHOTO_SYSTEM = "You pick photos"
 
 FORBIDDEN_PARAMETERS = ("thinking", "temperature", "top_p", "top_k", "tool_choice")
 
+# What the API takes as pictures, the first bytes of each kind, and the most base64 it takes for one.
+PICTURE_KINDS = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG", "image/gif": b"GIF8", "image/webp": b"RIFF"}
+MAX_PICTURE_BASE64 = 5 * 1024 * 1024
+
 
 class Answer:
     def __init__(self, words="", calls=(), status=200, kind="", message="", delay=0.0, stop_reason=None, reasoning=True):
@@ -102,6 +106,25 @@ class Request:
         return self.first_text[position + len(marker):] if position >= 0 else ""
 
     @property
+    def pictures(self):
+        """The pictures in the first message, as (the text line before it, the decoded bytes)."""
+        content = self.messages[0].get("content") if self.messages else None
+        if not isinstance(content, list):
+            return []
+        out = []
+        for position, block in enumerate(content):
+            if not isinstance(block, dict) or block.get("type") != "image":
+                continue
+            before = content[position - 1] if position > 0 else {}
+            label = before.get("text", "") if isinstance(before, dict) and before.get("type") == "text" else ""
+            try:
+                data = base64.b64decode(block.get("source", {}).get("data", ""), validate=True)
+            except ValueError:
+                data = b""
+            out.append((label, data))
+        return out
+
+    @property
     def tool_results(self):
         """The results in the last message, as (tool_use_id, text, is_error)."""
         last = self.messages[-1] if self.messages else {}
@@ -119,6 +142,51 @@ def _text_of(message):
     if isinstance(content, list):
         return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
     return ""
+
+
+def jpeg_size(data):
+    """Width and height of a JPEG from its frame header, or None for anything else."""
+    if data[:2] != b"\xff\xd8":
+        return None
+    position = 2
+    while position + 9 < len(data):
+        if data[position] != 0xFF:
+            return None
+        marker = data[position + 1]
+        if marker == 0xFF:
+            position += 1
+            continue
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3):
+            height = int.from_bytes(data[position + 5:position + 7], "big")
+            width = int.from_bytes(data[position + 7:position + 9], "big")
+            return width, height
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            position += 2
+            continue
+        position += 2 + int.from_bytes(data[position + 2:position + 4], "big")
+    return None
+
+
+def _picture_problem(where, block):
+    """What the API would say about a picture block, or None."""
+    source = block.get("source")
+    if not isinstance(source, dict) or source.get("type") != "base64":
+        return f"{where}.source: the launcher is meant to send pictures as base64"
+    kind = source.get("media_type")
+    if kind not in PICTURE_KINDS:
+        return f"{where}.source.media_type: Input should be 'image/jpeg', 'image/png', 'image/gif' or 'image/webp'"
+    encoded = source.get("data")
+    if not isinstance(encoded, str) or not encoded:
+        return f"{where}.source.data: field required"
+    if len(encoded) > MAX_PICTURE_BASE64:
+        return f"{where}.source.data: image exceeds 5 MB maximum: {len(encoded)} bytes > {MAX_PICTURE_BASE64} bytes"
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return f"{where}.source.data: The image data is not valid base64"
+    if not data.startswith(PICTURE_KINDS[kind]):
+        return f"{where}.source: Image does not match the provided media type {kind}"
+    return None
 
 
 def _fingerprint(model, system, tools_value, messages):
@@ -321,6 +389,12 @@ class FakeClaude:
 
         for index, message in enumerate(messages):
             content = message.get("content")
+            if message.get("role") == "user" and isinstance(content, list):
+                for position, block in enumerate(content):
+                    if isinstance(block, dict) and block.get("type") == "image":
+                        problem = _picture_problem(f"messages.{index}.content.{position}", block)
+                        if problem:
+                            return problem
             if message.get("role") != "assistant" or not isinstance(content, list):
                 continue
             # Reasoning is valid only in the conversation it was made in.
@@ -536,6 +610,45 @@ def self_test():
     photo_body["messages"][0]["content"][0]["source"]["data"] = base64.b64encode(b"not a picture").decode("ascii")
     assert _post(port, key, photo_body)[0] == 400
     fake.take_problems()
+
+    # Pictures the user attached in the chat: each after a line with its ref, checked as the API checks them.
+    def made_jpeg(width, height):
+        frame = b"\x08" + height.to_bytes(2, "big") + width.to_bytes(2, "big") + b"\x03" + b"\x01\x22\x00" * 3
+        return (b"\xff\xd8" + b"\xff\xe0" + (16).to_bytes(2, "big") + b"JFIF\x00" + b"\x00" * 9
+                + b"\xff\xc0" + (len(frame) + 2).to_bytes(2, "big") + frame + b"\x00" * 600 + b"\xff\xd9")
+
+    assert jpeg_size(made_jpeg(875, 1313)) == (875, 1313)
+    assert jpeg_size(b"\x89PNG....") is None and jpeg_size(b"") is None and jpeg_size(b"\xff\xd8\xff") is None
+
+    def picture_chat(blocks):
+        return body(FAST, [{"role": "user", "content": blocks + [
+            {"type": "text", "text": "Current state of the phone:\nnothing\nThe user's request: what is this"}]}])
+
+    def block(data, kind="image/jpeg"):
+        return {"type": "image", "source": {"type": "base64", "media_type": kind,
+                                            "data": base64.b64encode(data).decode("ascii")}}
+
+    fake.expect(lambda r: text(f"{len(r.pictures)} {r.pictures[0][0]} {jpeg_size(r.pictures[0][1])}"))
+    status, answer = _post(port, key, picture_chat([{"type": "text", "text": "Picture P1:"}, block(made_jpeg(875, 1313))]))
+    assert status == 200 and answer["content"][-1]["text"] == "1 Picture P1: (875, 1313)", answer
+    assert fake.chats[-1].user_request == "what is this" and not fake.take_problems()
+    refused = [
+        [block(b"not a picture at all" * 40)],
+        [block(made_jpeg(10, 10), kind="image/png")],
+        [block(made_jpeg(10, 10), kind="image/bmp")],
+        [{"type": "image", "source": {"type": "url", "url": "https://example.com/a.jpg"}}],
+        [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "%%%"}}],
+        [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "A" * (MAX_PICTURE_BASE64 + 4)}}],
+    ]
+    for blocks in refused:
+        status, answer = _post(port, key, picture_chat(blocks))
+        assert status == 400, (status, answer)
+        problems = fake.take_problems()
+        assert len(problems) == 1 and ("image" in problems[0].lower() or "base64" in problems[0]), problems
+    assert not fake.script
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
+    fake.expect(text("fine"))
+    assert _post(port, key, picture_chat([block(png, kind="image/png")]))[0] == 200 and not fake.take_problems()
 
     # A slow answer arrives late, and the server takes other requests meanwhile.
     fake.expect(text("slow", delay=1.0))

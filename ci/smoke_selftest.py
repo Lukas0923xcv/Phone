@@ -1350,3 +1350,103 @@ assert smoke.moved_by(before, {"page": [("Maps", (1, 1, 2, 2)), ("New", (0, 0, 1
 assert len(smoke.moved_by(before, {"page": [("Maps", (3, 3, 4, 4)), ("New", (1, 1, 2, 2))], "dock": ["Chrome"], "widgets": []}, "New")) == 2
 
 print("made-up launcher self-test OK")
+
+# Pictures: the panel's button and previews, and Android's photo picker in its different forms.
+def screen_of(*parts):
+    root = ET.fromstring(f'<hierarchy rotation="0">{"".join(parts)}</hierarchy>')
+    nodes = []
+    for element in root.findall("node"):
+        nodes.extend(smoke.Node(element, None).walk())
+    return nodes
+
+def picture_panel(previews):
+    parts = [n("android.widget.Button", "[700,900][1000,1000]", text="New chat"),
+             n("android.widget.ScrollView", "[40,1000][1040,1600]", children=n("android.widget.TextView", "[40,1000][1040,1600]", text="hi"))]
+    for i in range(previews):
+        parts.append(n("android.widget.ImageView", f"[{40 + i * 170},1700][{190 + i * 170},1850]", desc="Remove this picture", clickable="true"))
+    parts.append(n("android.widget.ImageButton", "[0,1900][120,2020]", desc="Attach a picture"))
+    parts.append(n("android.widget.EditText", "[120,1900][880,2020]", text=smoke.INPUT_HINT))
+    parts.append(n("android.widget.ImageButton", "[900,1900][1040,2020]", desc="Send"))
+    return smoke.Panel(tree(n("android.widget.FrameLayout", "[0,0][1080,2400]", children="".join(parts))))
+
+with_two = picture_panel(2)
+assert with_two.is_open and with_two.attach is not None and len(with_two.pictures) == 2
+assert with_two.pictures[0].box[0] < with_two.pictures[1].box[0]
+assert picture_panel(0).pictures == [] and smoke.Panel(tree()).attach is None
+
+MEDIA = "com.google.android.providers.media.module"
+# Android 13 and 14: a cell names the photo, its picture sits inside it.
+old_picker = screen_of(n("android.widget.FrameLayout", "[0,0][1080,2400]", pkg=MEDIA, children=
+    n("android.widget.TextView", "[0,200][540,300]", pkg=MEDIA, desc="Photos", text="Photos") +
+    n("android.widget.TextView", "[540,200][1080,300]", pkg=MEDIA, desc="Albums", text="Albums") +
+    n("android.widget.TextView", "[40,320][400,380]", pkg=MEDIA, text="Today") +
+    n("android.widget.FrameLayout", "[362,400][718,756]", pkg=MEDIA, desc="Photo taken on Jun 12, 2026", clickable="true", children=
+      n("android.widget.ImageView", "[366,404][714,752]", pkg=MEDIA)) +
+    n("android.widget.FrameLayout", "[0,400][356,756]", pkg=MEDIA, desc="Photo taken on Dec 9, 2026", clickable="true", children=
+      n("android.widget.ImageView", "[4,404][352,752]", pkg=MEDIA)) +
+    n("android.widget.FrameLayout", "[0,762][356,1118]", pkg=MEDIA, desc="Photo taken on Jun 11, 2026", clickable="true", children=
+      n("android.widget.ImageView", "[4,766][352,1114]", pkg=MEDIA))))
+cells = smoke.photo_cells(old_picker, 1080)
+assert [c.desc for c in cells] == ["Photo taken on Dec 9, 2026", "Photo taken on Jun 12, 2026", "Photo taken on Jun 11, 2026"], [c.desc for c in cells]
+
+# Android 15 and 16: one drawn element per photo, in another package, next to buttons that are no photos.
+NEW = "com.android.photopicker"
+new_picker = screen_of(n("android.view.View", "[0,0][1080,2400]", pkg=NEW, children=
+    n("android.view.View", "[940,120][1060,240]", pkg=NEW, desc="Profile", clickable="true") +
+    n("android.view.View", "[0,260][1080,2300]", pkg=NEW, desc="Photos grid") +
+    n("android.view.View", "[2,300][268,566]", pkg=NEW, desc="Photo, 9 Dec 2026", clickable="true") +
+    n("android.view.View", "[272,300][538,566]", pkg=NEW, desc="Photo, 12 Jun 2026", clickable="true") +
+    n("android.widget.Button", "[700,2300][1040,2380]", pkg=NEW, text="Done")))
+cells = smoke.photo_cells(new_picker, 1080)
+assert [c.desc for c in cells] == ["Photo, 9 Dec 2026", "Photo, 12 Jun 2026"], [c.desc for c in cells]
+
+# The files app as the way out: plain pictures without words. The launcher's own previews never count.
+DOCS = "com.google.android.documentsui"
+files = screen_of(n("android.widget.FrameLayout", "[0,0][1080,2400]", pkg=DOCS, children=
+    n("android.widget.ImageView", "[20,400][520,900]", pkg=DOCS) +
+    n("android.widget.TextView", "[20,910][520,960]", pkg=DOCS, text="smoke_orange.png")) +
+    n("android.widget.ImageView", "[40,1700][190,1850]", desc="Remove this picture"))
+cells = smoke.photo_cells(files, 1080)
+assert len(cells) == 1 and cells[0].pkg == DOCS
+assert smoke.photo_cells(tree(), 1080) == []
+
+class Picker(smoke.Device):
+    """Android's photo picker on a made-up phone. confirm: it wants a tap on Done after the photo."""
+    def __init__(self, screen, confirm=False, late=0):
+        super().__init__("/nonexistent")
+        self.screen = screen
+        self.confirm = confirm
+        self.late = late
+        self.taps = []
+        self.chosen = False
+        self.events = []
+    def log(self, text):
+        self.events.append(text)
+    def shot(self, name):
+        self.events.append("shot " + name)
+    def sh(self, command, timeout=90):
+        if command.startswith("input tap "):
+            self.taps.append(tuple(int(v) for v in command.split()[2:]))
+        return ""
+    def dump(self):
+        if self.late > 0:
+            self.late -= 1
+            return tree()
+        return self.screen if not self.chosen else tree()
+
+picker = Picker(old_picker, late=3)
+smoke.pick_newest_photo(picker)
+assert picker.taps == [(178, 578)], picker.taps
+confirming = Picker(new_picker)
+smoke.pick_newest_photo(confirming)
+assert confirming.taps == [(135, 433), (870, 2340)], confirming.taps
+assert any("wants a confirmation: 'Done'" in e for e in confirming.events), confirming.events
+try:
+    smoke.pick_newest_photo(Picker(screen_of(n("android.widget.FrameLayout", "[0,0][1080,2400]", pkg=MEDIA, children=
+        n("android.widget.TextView", "[40,320][1000,380]", pkg=MEDIA, text="No photos yet")))))
+    raise AssertionError("a picker without photos must fail the step")
+except smoke.Failed as error:
+    assert "found no photo" in str(error) and MEDIA in str(error) and "No photos yet" in str(error), str(error)
+
+print("picture self-test OK")
+

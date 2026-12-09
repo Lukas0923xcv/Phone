@@ -3,10 +3,14 @@ package io.github.lukas0923xcv.phonelauncher.home
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.speech.RecognizerIntent
 import android.util.Log
+import android.util.Size
 import android.widget.Toast
 import io.github.lukas0923xcv.phonelauncher.LauncherApp
 import io.github.lukas0923xcv.phonelauncher.R
@@ -15,6 +19,7 @@ import io.github.lukas0923xcv.phonelauncher.ai.Assistant
 import io.github.lukas0923xcv.phonelauncher.ai.AssistantPanel
 import io.github.lukas0923xcv.phonelauncher.ai.AssistantSession
 import io.github.lukas0923xcv.phonelauncher.ai.AutoSort
+import io.github.lukas0923xcv.phonelauncher.ai.ChatState
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeClient
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeData
 import io.github.lukas0923xcv.phonelauncher.ai.ClaudeEndpoint
@@ -54,6 +59,12 @@ class AssistantController(
 
     private val onSorted: (Int, AssistantSession.Sorted) -> Unit = { _, sorted -> placeNewApps(sorted.fresh, sorted.answer) }
 
+    /** Small previews of the chosen pictures, by content URI. Loaded once each, off the main thread. */
+    private val previews = HashMap<String, Bitmap?>()
+
+    /** False once this home screen is gone, so late previews are not put into a panel nobody sees. */
+    private var alive = true
+
     val isOpen: Boolean get() = panel.isOpen
 
     val isAvailable: Boolean get() = app.prefs.assistantEnabled && app.apiKey.hasKey
@@ -66,6 +77,7 @@ class AssistantController(
         panel.showUndo(chat.undoShown)
         panel.setBusy(if (chat.busy) activity.getString(R.string.assistant_thinking) else null)
         chat.takeDraft().let { if (it.isNotEmpty()) panel.setInput(it) }
+        showAttached()
         if (chat.reopen) {
             chat.reopen = false
             if (isAvailable) panel.open(showKeyboard = false)
@@ -95,6 +107,7 @@ class AssistantController(
         panel.clearConversation()
         panel.showPreview(emptyList())
         panel.showUndo(false)
+        showAttached()
         worker.execute { assistant.reset() }
     }
 
@@ -108,6 +121,7 @@ class AssistantController(
         // Android's question about the photos lies on top of the panel, which has to be there for the answer.
         chat.reopen = panel.isOpen && (rebuilding || chat.repeatAfterPhotoAccess != null)
         chat.keepDraft(panel.inputText)
+        alive = false
         session.answers.detach(onAnswer)
         session.sorted.detach(onSorted)
     }
@@ -125,13 +139,22 @@ class AssistantController(
     // Panel callbacks
 
     override fun onAssistantSend(text: String) {
-        chat.addLine(true, text)
-        panel.addUserLine(text)
+        val pictures = chat.takeAttached()
+        showAttached()
+        if (text.isBlank() && pictures.isEmpty()) return
+        val line = listOf(
+            text,
+            if (pictures.isEmpty()) "" else activity.getString(R.string.assistant_attached_line, pictures.joinToString(", ") { it.ref }),
+        ).filter { it.isNotBlank() }.joinToString("\n")
+        chat.addLine(true, line)
+        panel.addUserLine(line)
+        val sent = ChatState.Sent(text, pictures)
         // What is typed while Claude still works is not lost: it runs right after the answer.
-        if (chat.busy) chat.waiting.addLast(text) else start(text)
+        if (chat.busy) chat.waiting.addLast(sent) else start(sent)
     }
 
-    private fun start(text: String) {
+    private fun start(sent: ChatState.Sent) {
+        val text = sent.text
         if (chat.pending.isNotEmpty()) {
             worker.execute { assistant.note("The user sent the next request without deciding about the proposal. Nothing was changed.") }
         }
@@ -160,7 +183,7 @@ class AssistantController(
                 val current = ClaudeClient(key, ClaudeEndpoint.of(shared))
                 held.client = current
                 if (request != held.chat.generation) throw IllegalStateException("dropped")
-                Result.success(talk.ask(current, text, snapshot))
+                Result.success(talk.ask(current, text, snapshot, sent.pictures))
             } catch (e: Exception) {
                 Result.failure(e)
             } finally {
@@ -274,8 +297,71 @@ class AssistantController(
 
     override fun onAssistantClose() = close()
 
-    /** Returns true when the result was the voice input. */
+    // Pictures
+
+    override fun onAssistantAttach() {
+        if (chat.attached.size >= ChatState.MAX_ATTACHED) {
+            Toast.makeText(activity, activity.getString(R.string.assistant_too_many_pictures, ChatState.MAX_ATTACHED), Toast.LENGTH_SHORT).show()
+            return
+        }
+        // Android's own photo picker needs no permission: the app gets only the picture the user taps.
+        val picker = Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")
+        val fallback = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+        for (intent in listOf(picker, fallback)) {
+            try {
+                beforeOwnOverlay()
+                @Suppress("DEPRECATION")
+                activity.startActivityForResult(intent, REQUEST_PICTURE)
+                return
+            } catch (e: ActivityNotFoundException) {
+                // The next way, if there is one.
+            }
+        }
+        Toast.makeText(activity, R.string.assistant_no_picker, Toast.LENGTH_LONG).show()
+    }
+
+    override fun onAssistantRemovePicture(index: Int) {
+        chat.detach(index)
+        showAttached()
+    }
+
+    /** Puts the chosen pictures into the panel, and loads the previews it does not have yet. */
+    private fun showAttached() {
+        val chosen = chat.attached.toList()
+        previews.keys.retainAll(chosen.toSet())
+        panel.showAttached(chosen.map { previews[it] })
+        val missing = chosen.filter { it !in previews }
+        if (missing.isEmpty()) return
+        for (uri in missing) previews[uri] = null
+        val resolver = activity.applicationContext.contentResolver
+        Thread {
+            val loaded = missing.map { uri ->
+                uri to try {
+                    resolver.loadThumbnail(Uri.parse(uri), Size(PREVIEW_PX, PREVIEW_PX), null)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            main.post {
+                if (!alive) return@post
+                for ((uri, bitmap) in loaded) if (uri in previews) previews[uri] = bitmap
+                panel.showAttached(chat.attached.map { previews[it] })
+            }
+        }.start()
+    }
+
+    /** Returns true when the result was the voice input or a chosen picture. */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == REQUEST_PICTURE) {
+            val uri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            if (resultCode == Activity.RESULT_OK && uri != null) {
+                if (!panel.isOpen) open(showKeyboard = false)
+                chat.attach(uri.toString())
+                chat.lastUse = System.currentTimeMillis()
+                showAttached()
+            }
+            return true
+        }
         if (requestCode != REQUEST_VOICE) return false
         if (resultCode == Activity.RESULT_OK) {
             val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -304,7 +390,8 @@ class AssistantController(
         if (!panel.isOpen) return true
         if (repeat != null && !chat.busy) {
             say(activity.getString(R.string.assistant_photos_searching))
-            start(repeat)
+            // The pictures of that request are still in the chat and go along again.
+            start(ChatState.Sent(repeat))
         } else {
             say(activity.getString(R.string.assistant_photos_granted))
         }
@@ -387,6 +474,8 @@ class AssistantController(
     companion object {
         private const val TAG = "PhoneLauncher"
         const val REQUEST_VOICE = 301
+        const val REQUEST_PICTURE = 302
+        private const val PREVIEW_PX = 168
         const val FRESH_AFTER_MS = 10 * 60 * 1000L
     }
 }

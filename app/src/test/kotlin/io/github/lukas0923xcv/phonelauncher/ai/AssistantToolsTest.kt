@@ -20,7 +20,7 @@ class AssistantToolsTest {
     /** The tools the assistant knows how to carry out. A tool that is offered but not handled would answer "Unknown tool". */
     private val handled = listOf(
         "arrange_home", "launch_app", "open_settings", "set_timer", "set_alarm", "change_launcher_settings",
-        "hide_apps", "find_wallpaper", "add_notification_rule", "delete_notification_rule", "get_notifications",
+        "hide_apps", "find_wallpaper", "use_picture_as_wallpaper", "add_notification_rule", "delete_notification_rule", "get_notifications",
         "set_focus_time", "delete_focus_time", "set_auto_sort", "undo_last_change",
     )
 
@@ -135,6 +135,32 @@ class AssistantToolsTest {
     @Test
     fun `a wallpaper can go to the home screen, the lock screen or both`() {
         assertEquals(listOf("home", "lock", "both"), enumOf("find_wallpaper", "target"))
+    }
+
+    @Test
+    fun `an attached picture can go to the home screen, the lock screen or both`() {
+        assertEquals(listOf("home", "lock", "both"), enumOf("use_picture_as_wallpaper", "target"))
+        val tool = tools(strong).first { it.getString("name") == "use_picture_as_wallpaper" }
+        assertEquals(listOf("picture"), tool.getJSONObject("input_schema").getJSONArray("required").let { a -> (0 until a.length()).map { a.getString(it) } })
+        assertTrue(property("use_picture_as_wallpaper", "picture").getString("description").contains("P-ref"))
+    }
+
+    @Test
+    fun `every tool offered is one the assistant carries out, and no other`() {
+        val module = java.io.File(System.getProperty("phone.app.dir") ?: ".").canonicalFile
+        val assistant = java.io.File(module, "src/main/kotlin/io/github/lukas0923xcv/phonelauncher/ai/Assistant.kt").readText()
+        val handle = assistant.substringAfter("private fun handle(").substringBefore("private fun appEntry(")
+        // The branches of the outer when only, which sit twelve spaces in.
+        val branches = Regex("""^ {12}"([a-z_]+)" ->""", RegexOption.MULTILINE).findAll(handle).map { it.groupValues[1] }.toList()
+        assertEquals(names(strong).sorted(), branches.sorted())
+    }
+
+    @Test
+    fun `Claude is told how attached pictures arrive and how one becomes the wallpaper`() {
+        val system = AssistantTools.SYSTEM
+        assertTrue(system.contains("P-ref"))
+        assertTrue(system.contains("use_picture_as_wallpaper"))
+        assertTrue(system.contains("find_wallpaper is only for searching the gallery"))
     }
 
     @Test

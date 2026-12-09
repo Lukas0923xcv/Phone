@@ -40,6 +40,12 @@ class ChatState<A> {
 
     class Line(val fromUser: Boolean, val text: String)
 
+    /** A picture that goes with a request: its ref in the chat (P1, P2 ...) and where Android keeps it. */
+    class Attached(val ref: String, val uri: String)
+
+    /** A request as it was sent: the words and the pictures that came with them. */
+    class Sent(val text: String, val pictures: List<Attached> = emptyList())
+
     private val written = ArrayList<Line>()
 
     /** The conversation as the panel shows it, oldest first. */
@@ -61,7 +67,33 @@ class ChatState<A> {
     var busy = false
 
     /** Requests sent while Claude was still working on the one before. They run in order. */
-    val waiting = ArrayDeque<String>()
+    val waiting = ArrayDeque<Sent>()
+
+    private val chosen = ArrayList<String>()
+
+    /** Pictures chosen for the next request and not sent yet, as content URIs. */
+    val attached: List<String> get() = chosen
+
+    /** How many pictures this chat has numbered so far. */
+    private var pictureCount = 0
+
+    /** Adds a picture for the next request. Returns false when it is there already or there are enough. */
+    fun attach(uri: String): Boolean {
+        if (uri.isBlank() || uri in chosen || chosen.size >= MAX_ATTACHED) return false
+        chosen.add(uri)
+        return true
+    }
+
+    fun detach(index: Int) {
+        if (index in chosen.indices) chosen.removeAt(index)
+    }
+
+    /** Hands out the chosen pictures, numbered on from the last one of this chat, and empties the choice. */
+    fun takeAttached(): List<Attached> {
+        val out = chosen.map { Attached("P${++pictureCount}", it) }
+        chosen.clear()
+        return out
+    }
 
     var lastRequest: String? = null
 
@@ -104,6 +136,8 @@ class ChatState<A> {
         waiting.clear()
         lastRequest = null
         repeatAfterPhotoAccess = null
+        chosen.clear()
+        pictureCount = 0
     }
 
     /** Whether so much time has passed since the last use that the next request is a new topic. */
@@ -111,6 +145,9 @@ class ChatState<A> {
 
     companion object {
         const val MAX_LINES = 200
+
+        /** Pictures for one request, as many as Claude is shown at once. */
+        const val MAX_ATTACHED = Conversation.MAX_PICTURES
     }
 }
 

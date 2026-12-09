@@ -2,7 +2,9 @@ package io.github.lukas0923xcv.phonelauncher.ai
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.net.Uri
 import io.github.lukas0923xcv.phonelauncher.LauncherApp
+import io.github.lukas0923xcv.phonelauncher.R
 import io.github.lukas0923xcv.phonelauncher.apps.AppEntry
 import io.github.lukas0923xcv.phonelauncher.apps.IconPack
 import io.github.lukas0923xcv.phonelauncher.model.AppItem
@@ -39,7 +41,13 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
     private val conversation = Conversation(AssistantTools.SYSTEM, AssistantTools::forModel)
     private var refs: Map<String, Ref> = emptyMap()
 
-    fun reset() = conversation.reset()
+    /** Where Android keeps each picture the user attached in this chat, by its ref. */
+    private val pictures = HashMap<String, Uri>()
+
+    fun reset() {
+        conversation.reset()
+        pictures.clear()
+    }
 
     // What Claude sees
 
@@ -135,16 +143,30 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
      * Blocks on the network. Throws [ClaudeClient.ClaudeException]. A request that fails leaves the
      * conversation as it was before it, so the next one does not carry half a turn along.
      */
-    fun ask(client: ClaudeClient, request: String, snapshot: Snapshot): Turn {
+    fun ask(client: ClaudeClient, request: String, snapshot: Snapshot, attached: List<ChatState.Attached> = emptyList()): Turn {
         refs = snapshot.refs
+        val loaded = ArrayList<Conversation.Picture>()
+        val unreadable = ArrayList<String>()
+        for (picture in attached) {
+            val uri = Uri.parse(picture.uri)
+            val encoded = PictureLoader.load(context, uri)
+            if (encoded == null) {
+                unreadable += picture.ref
+                continue
+            }
+            pictures[picture.ref] = uri
+            loaded += Conversation.Picture(picture.ref, encoded.mediaType, encoded.data)
+        }
+        val words = if (unreadable.isEmpty()) request else (request + "\n" + unreadableNote(unreadable)).trim()
         val actions = ArrayList<PlannedAction>()
         val outcome = conversation.ask(
             transport = { model, system, messages, tools -> client.send(model, system, messages, tools) },
-            request = request,
+            request = words,
             state = snapshot.text,
             handler = { name, input -> handle(client, name, input, actions) },
             // What the fast model queued before it handed over is not part of the answer.
             onRestart = { actions.clear() },
+            attached = loaded,
         )
         return Turn(outcome.reply, actions, outcome.usedStrongModel)
     }
@@ -255,6 +277,13 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
                 )
                 "Found a photo from $date in album ${found.album}. $QUEUED"
             }
+            "use_picture_as_wallpaper" -> {
+                val ref = ToolInput.text(input, "picture").orEmpty().trim().uppercase()
+                val uri = pictures[ref] ?: return unknownPicture(pictures.keys)
+                actions.removeAll { it is PlannedAction.Wallpaper }
+                actions += PlannedAction.Wallpaper(uri, ToolInput.text(input, "target") ?: "home", context.getString(R.string.plan_picture, ref))
+                QUEUED
+            }
             "add_notification_rule" -> {
                 val action = when (ToolInput.text(input, "action")?.lowercase()) {
                     "remove" -> NotificationRule.Action.REMOVE
@@ -324,5 +353,15 @@ class Assistant(private val context: Context, private val app: LauncherApp) {
 
     companion object {
         const val QUEUED = "Queued. The user sees it in a preview and applies it."
+
+        /** What Claude is told about pictures that could not be read, so it does not answer about them. */
+        fun unreadableNote(refs: List<String>): String =
+            "(The launcher could not read the attached " + (if (refs.size == 1) "picture " else "pictures ") +
+                refs.joinToString(", ") + ", so " + (if (refs.size == 1) "it is" else "they are") + " not shown. Tell the user.)"
+
+        /** The tool result for a picture ref that names no picture of this chat. */
+        fun unknownPicture(known: Collection<String>): String =
+            if (known.isEmpty()) "The user has attached no picture in this chat. Nothing is queued."
+            else "Unknown picture. Use one of: ${known.sortedBy { it.drop(1).toIntOrNull() ?: 0 }.joinToString(", ")}. Nothing is queued."
     }
 }

@@ -93,6 +93,14 @@ object AssistantTools {
             listOf("description"),
         )
         t += ClaudeClient.tool(
+            "use_picture_as_wallpaper",
+            "Propose a picture the user attached in this chat as wallpaper. The picture is used as the user sent it.",
+            JSONObject()
+                .put("picture", str("The P-ref of the picture, e.g. P1"))
+                .put("target", JSONObject().put("type", "string").put("enum", JSONArray(listOf("home", "lock", "both")))),
+            listOf("picture"),
+        )
+        t += ClaudeClient.tool(
             "add_notification_rule",
             "Add a rule for the notification cleanup. 'remove' clears matching notifications, 'keep' protects " +
                 "them from every remove rule and from your own judgement. Every condition given must match.",
@@ -181,6 +189,9 @@ object AssistantTools {
         sentences: what you propose, or the answer to the question.
         Icons can be drawn in shades of one colour with change_launcher_settings icon_color, for example to fit
         the wallpaper; that needs no icon pack.
+        The user can attach pictures from the phone, such as photos or screenshots. They come before the text of the
+        message, each after a line with its P-ref. Look at them when the request is about them. To make one the
+        wallpaper, call use_picture_as_wallpaper; find_wallpaper is only for searching the gallery.
         If no tool can do what was asked, say so plainly.
         You cannot uninstall apps, delete files, send messages or create pictures.
     """.trimIndent()

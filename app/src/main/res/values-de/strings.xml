@@ -135,6 +135,11 @@
     <string name="assistant_apply">Ausführen</string>
     <string name="assistant_undo">Rückgängig</string>
     <string name="assistant_mic">Sprechen</string>
+    <string name="assistant_attach">Bild anhängen</string>
+    <string name="assistant_remove_picture">Dieses Bild entfernen</string>
+    <string name="assistant_attached_line">[Bild %1$s]</string>
+    <string name="assistant_too_many_pictures">Höchstens %1$d Bilder pro Nachricht</string>
+    <string name="assistant_no_picker">Es wurde keine App gefunden, um ein Bild auszuwählen</string>
     <string name="assistant_send">Senden</string>
     <string name="assistant_thinking">Claude arbeitet daran</string>
     <string name="assistant_nothing">Darauf hatte Claude keine Antwort.</string>
@@ -161,6 +166,7 @@
     <string name="plan_hide">In der App-Liste ausblenden: %1$s</string>
     <string name="plan_unhide">In der App-Liste wieder zeigen: %1$s</string>
     <string name="plan_wallpaper">Hintergrund setzen: %1$s</string>
+    <string name="plan_picture">dein Bild %1$s</string>
     <string name="plan_photo_access">Zugriff auf deine Fotos erfragen</string>
     <string name="plan_rule_remove">Neue Regel, entfernen: %1$s</string>
     <string name="plan_rule_keep">Neue Regel, immer behalten: %1$s</string>

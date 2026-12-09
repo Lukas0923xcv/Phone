@@ -113,6 +113,8 @@ Widgets keep their place in any rearrangement. An icon the request does not ment
 
 For a wallpaper, the launcher narrows your photos down on the phone (by date, album and upright format), puts up to 20 of them as small numbered previews on one picture and sends that one picture to Haiku, which picks a number. The chosen photo itself stays on the phone. Setting it takes a moment after Apply: the chat says so, and a short message says when it is in place or that it failed. This needs access to photos. Android asks for it after the first Apply, and the search then starts by itself. If you allow only selected photos (Android 14 and newer), Claude chooses among those. Photos without a date taken, such as pictures saved from a chat, are found by the date they were saved.
 
+The picture button left of the text field opens Android's photo picker. It needs no access to your photos: the launcher gets only the picture you tap. Up to three pictures go with one message, and a tap on a preview above the field takes one off again. Each is scaled on the phone to at most 1568 pixels on its longest side and about 1.15 megapixels, the size Claude reads, and sent as a JPEG. In the chat a picture is called P1, P2 and so on. The newest three of a chat go along with every later request until New chat, so "make that the wallpaper" still works one message later. Claude can answer about a picture (a screenshot of a setting, a plant, a home screen you want to copy) and can propose one as the wallpaper, which then uses the picture at its full size.
+
 "Put new apps into a fitting folder" sends the name of each newly installed app and the names of your folders to Haiku and places the app in the folder it picks, or on the first free spot.
 
 ### Notification cleanup
@@ -148,7 +150,7 @@ Phone Launcher asks for these permissions:
 
 Notification access is not a permission in the manifest; you grant it in Android's settings. The build fails when the APK asks for anything not in this list (`ci/check-permissions.sh`).
 
-What goes to Anthropic while Claude is on: the request you typed or spoke, a description of the home screen (app names, folders, positions, launcher settings, rules and focus times), the photo previews when you ask for a wallpaper, and the notifications described above. Anthropic's terms for API use apply.
+What goes to Anthropic while Claude is on: the request you typed or spoke, a description of the home screen (app names, folders, positions, launcher settings, rules and focus times), the photo previews when you ask for a wallpaper, the pictures you attach, and the notifications described above. Anthropic's terms for API use apply.
 
 The app contains no function that uninstalls apps or deletes files. The layout of your previous home screen belongs to that other app and is out of reach.
 
@@ -207,7 +209,7 @@ For a local build, install JDK 17 and the Android SDK with platform 36 and run `
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 1460 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude, taking over a whole arrangement for Undo and import), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times with the question which apps they hide at a given minute.
+`./gradlew testDebugUnitTest` runs 1500 unit tests without a phone. They cover the arrangement (placing icons, pages, a change of the grid size, applying an arrangement from Claude, taking over a whole arrangement for Undo and import), the file it is stored in (damaged and oversized files, the backup copy, a save that was interrupted), the rules of the safety net, the icon pack format, the search, the notification rules with the protection of codes and banking, the filter that learns on the phone, what counts as a swipe or a tap, the choice of photos for a wallpaper, and focus times with the question which apps they hide at a given minute.
 
 They also cover the files behind the Claude features (rules, focus times, the list of removed notifications, the undo history), the reading of what Claude puts into a tool call, the arithmetic of the grid (which cell is under the finger, into a folder or next to it, where a page swipe ends), colours, and the texts of the app: every English text has a German one with the same blanks for numbers and names, and no text is left unused.
 
@@ -225,13 +227,13 @@ Claude's tool calls are read like any text from outside. The tests for that foun
 
 The chat with Claude is tested against a stand-in (`FakeClaude`) that answers from a script and refuses a request the real API would refuse: reasoning from an earlier answer sent back under a different model, tool list or history. The HTTP client is tested against a small server on the same machine, with the status codes and bodies the API sends for a wrong key, missing credit, overload and a cut-off answer. No test talks to the real API, so none needs a key.
 
-`ci/smoke_test.py` drives an Android emulator through `adb` and uses the app with taps, drags and the home button. It has 29 steps.
+`ci/smoke_test.py` drives an Android emulator through `adb` and uses the app with taps, drags and the home button. It has 30 steps.
 
 Nine are about the safety switch: installing changes nothing, the switch screen shows off, switching on with Keep and off again, the Switch back button, a single crash, two crashes, three starts that never reach the screen, a question nobody answers, and the Quick Settings tile in both directions.
 
 The other nine are about the home screen: the app list with search and the home button, drag and drop between the app list, pages, a folder, the dock and the bar that removes icons, a widget with its menu and a new size, the grid size with a return to the earlier arrangement, hiding an app, a restart and an update over the installed app, double tap to lock, and two steps that record the arrangement before the safety steps and compare it at the end.
 
-Eleven steps are about Claude and the notification cleanup:
+Twelve steps are about Claude and the notification cleanup:
 
 - The API key is typed into the settings, is not shown while typed and does not lie in the app's storage in clear text. The bar appears on the home screen and covers no icon.
 - A request, the proposal with its preview, Apply and Undo. Nothing changes before Apply, and the new icon moves none of the icons that were there.
@@ -239,6 +241,7 @@ Eleven steps are about Claude and the notification cleanup:
 - Seven refusals of the API (wrong key, overload, no credit, a server error, a cut-off answer, a declined request, an invalid request), each with the text the panel shows for it, then a request that works and New chat.
 - Typing, the delete key and Enter, also while Claude is still answering and without a tap on the field in between. Where Android tells the test where the keys of the on-screen keyboard are, it taps those too, delete included.
 - A wallpaper from the photos: the launcher says it has no access, Apply brings Android's question, and after Allow the same request runs again by itself, finds the photo by its date and sets it. The panel has to stay open with the whole chat afterwards. It then reads the colour of the wallpaper from the screen.
+- A picture from Android's photo picker: the test puts an orange picture of 2000 x 3000 pixels into the gallery, taps the picture button and the newest photo in the picker. The stand-in for Claude checks that the picture arrives as a JPEG named P1, scaled to fit the size Claude reads with its shape kept, and proposes it as the wallpaper. After Apply the screen behind the icons has to be orange. The next request has to carry P1 again as a picture from earlier, while a picture chosen and taken off before sending must not go along.
 - A rebuild of the home screen with the panel open. On a phone a new wallpaper changes the system colours and Android then builds every open screen anew, which once closed the panel and emptied the chat. The emulators do not rebuild for a wallpaper, so the test switches the dark theme, which forces the same rebuild, four times: with words typed and not sent, with a request still running, with a proposal nobody decided about, and with the Undo button showing. Each time the panel has to be open again as it was, the field has to take the delete key without a tap, the answer has to arrive once, Apply and Undo have to work on the new screen, and the launcher's process has to be the same one as before.
 - A focus time made by chat: its app leaves the home screen and the app list on Apply and is back once the focus time is deleted. Before that, Claude sends settings of the wrong kind and an explicit `null`, and the launcher answers that nothing was given and shows no Apply button.
 - Focus times and a folder: Claude puts two apps into a new folder, which moves nothing else. A focus time for one of them leaves the folder with the other app alone in it, a second focus time for that one takes the folder off the page, and the page then looks as it did before the folder. One step back ends the second focus time, two steps back in one answer end the first and take the folder away again.
