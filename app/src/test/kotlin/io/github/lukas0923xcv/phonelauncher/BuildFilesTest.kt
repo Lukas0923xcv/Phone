@@ -156,6 +156,33 @@ class BuildFilesTest {
     }
 
     @Test
+    fun `a failed upload is tried again, and the job fails when none gets through`() {
+        val lines = code(step("publish", "Publish 'latest' release")).map { it.trim() }
+        val loop = lines.indexOfFirst { it.startsWith("for attempt in ") }
+        assertTrue("the upload is tried once only", loop >= 0)
+        assertTrue(lines[loop].removePrefix("for attempt in ").removeSuffix("; do").split(' ').size >= 3)
+        val delete = lines.indexOfFirst { it.startsWith("gh release delete latest") }
+        val create = lines.indexOfFirst { it.startsWith("if gh release create latest phone-launcher.apk") }
+        val done = lines.indexOf("done")
+        // Both inside the loop: a release left half made by a failed try is cleared away before the next one.
+        assertTrue(delete in (loop + 1) until create)
+        assertTrue(create in (loop + 1) until done)
+        assertEquals("exit 0", lines[lines.indexOf("then") + 1])
+        // After the last try the step ends with an error, so the run is red and not quietly without a download.
+        assertEquals("exit 1", lines[done + 1])
+        assertEquals(1, lines.count { it.startsWith("gh release delete") })
+        assertEquals(1, lines.count { "gh release create" in it })
+    }
+
+    @Test
+    fun `the release is made for the commit that was tested`() {
+        val text = step("publish", "Publish 'latest' release").joinToString("\n")
+        assertTrue("--target \"\$GITHUB_SHA\"" in text)
+        assertTrue("--title \"Phone Launcher \$VERSION\"" in text)
+        assertTrue("VERSION: \${{ needs.build.outputs.version }}" in text)
+    }
+
+    @Test
     fun `the APK that is published is the one the build job checked and uploaded`() {
         val upload = step("build", "Upload APK as workflow artifact")
         assertTrue("          name: phone-launcher" in upload)
