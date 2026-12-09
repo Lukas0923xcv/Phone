@@ -219,4 +219,128 @@ class ArrangementInvariantTest {
             assertEquals("seed $seed", first.keys, second.keys)
         }
     }
+
+    private fun freeCells(layout: HomeLayout, page: Int): Int {
+        var free = 0
+        for (y in 0 until layout.rows) for (x in 0 until layout.columns) {
+            if (layout.isRegionFree(Container.DESKTOP, page, x, y, 1, 1)) free++
+        }
+        return free
+    }
+
+    private fun occupant(layout: HomeLayout, place: List<Int>): HomeItem? = layout.items.firstOrNull {
+        it.container.ordinal == place[0] && it.page == place[1] &&
+            place[2] >= it.x && place[2] < it.x + it.spanX && place[3] >= it.y && place[3] < it.y + it.spanY
+    }
+
+    @Test
+    fun `new apps without a cell move nothing while their page has room`() {
+        var tried = 0
+        for (seed in 1..1500) {
+            val random = Random(seed)
+            val world = world(random)
+            val layout = world.layout
+            val fresh = world.refs.filter { (name, item) -> name.startsWith("a") && item.id == 0L }.keys.toList()
+            val page = random.nextInt(0, layout.pageCount)
+            val count = minOf(fresh.size, freeCells(layout, page))
+            if (count == 0) continue
+            tried++
+            val before = IdentityHashMap<HomeItem, List<Int>>()
+            for (item in layout.items) before[item] = placeOf(item)
+            val pages = layout.pageCount
+            val spec = ArrangementSpec(
+                List(page) { emptyList<ArrangementSpec.Entry>() } + listOf(fresh.take(count).map { ArrangementSpec.Entry(ref = it) }),
+                emptyList(),
+            )
+            ArrangementBuilder.apply(layout, spec) { world.refs[it] }
+            checkRules(layout, seed)
+            for ((item, place) in before) assertEquals("seed $seed: something that was there moved", place, placeOf(item))
+            for (name in fresh.take(count)) {
+                val item = world.refs.getValue(name)
+                assertTrue("seed $seed: $name is not on the home screen", layout.items.any { it === item })
+                assertEquals("seed $seed: $name is not on its page", listOf(Container.DESKTOP.ordinal, page), placeOf(item).take(2))
+            }
+            assertEquals("seed $seed", pages, layout.pageCount)
+        }
+        assertTrue("only $tried home screens had room and new apps", tried > 300)
+    }
+
+    @Test
+    fun `a new app without a slot moves nothing while the dock has room`() {
+        var tried = 0
+        for (seed in 1..1500) {
+            val world = world(Random(seed))
+            val layout = world.layout
+            val fresh = world.refs.filter { (name, item) -> name.startsWith("a") && item.id == 0L }.keys.toList()
+            val room = (0 until layout.dockSlots).count { layout.isRegionFree(Container.DOCK, 0, it, 0, 1, 1) }
+            val count = minOf(fresh.size, room)
+            if (count == 0) continue
+            tried++
+            val before = IdentityHashMap<HomeItem, List<Int>>()
+            for (item in layout.items) before[item] = placeOf(item)
+            ArrangementBuilder.apply(layout, ArrangementSpec(emptyList(), fresh.take(count).map { ArrangementSpec.Entry(ref = it) })) {
+                world.refs[it]
+            }
+            checkRules(layout, seed)
+            for ((item, place) in before) assertEquals("seed $seed: something that was there moved", place, placeOf(item))
+            for (name in fresh.take(count)) {
+                assertEquals("seed $seed: $name is not in the dock", Container.DOCK, world.refs.getValue(name).container)
+            }
+        }
+        assertTrue("only $tried home screens had room in the dock and new apps", tried > 300)
+    }
+
+    @Test
+    fun `what the answer does not mention moves only when the answer gave its cell away`() {
+        var moved = 0
+        for (seed in 1..3000) {
+            val random = Random(seed)
+            val world = world(random)
+            val layout = world.layout
+            val spec = spec(random, world)
+            val told = describe(world, spec)
+            // An item counts as mentioned when any name in the answer stands for it or for something inside it.
+            val mentioned = IdentityHashMap<HomeItem, Boolean>()
+            fun mention(name: String?) {
+                val item = world.refs[name ?: return] ?: return
+                mentioned[item] = true
+                world.parent[item]?.let { mentioned[it] = true }
+            }
+            spec.remove.forEach(::mention)
+            for (entry in spec.dock + spec.pages.flatten()) {
+                mention(entry.ref)
+                entry.apps?.forEach(::mention)
+            }
+            val before = IdentityHashMap<HomeItem, List<Int>>()
+            for (item in layout.items) if (item !is WidgetItem && !mentioned.containsKey(item)) before[item] = placeOf(item)
+            ArrangementBuilder.apply(layout, spec) { world.refs[it] }
+            for ((item, place) in before) {
+                if (placeOf(item) == place) continue
+                moved++
+                val there = occupant(layout, place)
+                assertTrue("seed $seed: an item nobody mentioned left a cell that is now empty$told", there != null)
+                assertFalse("seed $seed: an item nobody mentioned was pushed away by another one nobody mentioned$told", before.containsKey(there))
+            }
+        }
+        assertTrue("only $moved items had their cell given away", moved > 100)
+    }
+
+    @Test
+    fun `plain entries without a cell land where they landed the first time`() {
+        for (seed in 1..600) {
+            val random = Random(seed)
+            val world = world(random)
+            val names = world.refs.keys.toList()
+            if (names.isEmpty()) continue
+            val picked = names.shuffled(random).take(random.nextInt(0, 6))
+            // With room on the page nothing has to give way, so the second run finds the same cells.
+            if (freeCells(world.layout, 0) < picked.size + 6) continue
+            val spec = ArrangementSpec(listOf(picked.map { ArrangementSpec.Entry(ref = it) }), emptyList())
+            ArrangementBuilder.apply(world.layout, spec) { world.refs[it] }
+            val first = world.layout.allItemsDeep().associateWith { placeOf(it) }
+            ArrangementBuilder.apply(world.layout, spec) { world.refs[it] }
+            val second = world.layout.allItemsDeep().associateWith { placeOf(it) }
+            for ((item, place) in first) assertEquals("seed $seed", place, second[item])
+        }
+    }
 }

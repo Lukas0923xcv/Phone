@@ -26,7 +26,8 @@ object AssistantTools {
             "arrange_home",
             "Rearrange the home screen: pages, dock and folders, all in one call. Items you leave out keep their " +
                 "place if it is still free, so list everything you want to move. Widgets stay where they are; " +
-                "their cells are taken. x and y are optional: without them an item takes the next free cell. " +
+                "their cells are taken. x and y are optional: without them an item takes the next cell that is free " +
+                "and that no item you left out sits on. " +
                 "Apps that are not on the home screen yet can be placed with their a-ref. Taking an app off the " +
                 "home screen never uninstalls it.",
             JSONObject()

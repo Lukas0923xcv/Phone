@@ -188,6 +188,212 @@ class ArrangementRulesTest {
     }
 
     @Test
+    fun `a new item without a cell goes around the items nobody mentions`() {
+        val a = onPage("a", 0, 0, 0)
+        val b = onPage("b", 0, 1, 0)
+        val fresh = app("fresh").also { refs["a1"] = it }
+        apply(pages = listOf(listOf(entry("a1"))))
+        assertEquals("DESKTOP 0 2,0", place(fresh))
+        assertEquals(listOf("DESKTOP 0 0,0", "DESKTOP 0 1,0"), listOf(a, b).map(::place))
+    }
+
+    @Test
+    fun `several new items without a cell fill the gaps between the items nobody mentions`() {
+        val a = onPage("a", 0, 1, 0)
+        val b = onPage("b", 0, 3, 0)
+        val fresh = (1..4).map { number -> app("fresh$number").also { refs["a$number"] = it } }
+        apply(pages = listOf(fresh.indices.map { entry("a${it + 1}") }))
+        assertEquals(listOf("DESKTOP 0 0,0", "DESKTOP 0 2,0", "DESKTOP 0 0,1", "DESKTOP 0 1,1"), fresh.map(::place))
+        assertEquals(listOf("DESKTOP 0 1,0", "DESKTOP 0 3,0"), listOf(a, b).map(::place))
+    }
+
+    @Test
+    fun `an item that is mentioned gives up its cell to the entries before it`() {
+        val a = onPage("a", 0, 0, 0)
+        val b = onPage("b", 0, 1, 0)
+        val c = onPage("c", 0, 2, 0)
+        apply(pages = listOf(listOf(entry("b"), entry("a"))))
+        assertEquals(listOf("DESKTOP 0 0,0", "DESKTOP 0 1,0", "DESKTOP 0 2,0"), listOf(b, a, c).map(::place))
+    }
+
+    @Test
+    fun `a new item named before an old one takes the first cell, and the old one the next`() {
+        val a = onPage("a", 0, 0, 0)
+        val fresh = app("fresh").also { refs["a1"] = it }
+        apply(pages = listOf(listOf(entry("a1"), entry("a"))))
+        assertEquals(listOf("DESKTOP 0 0,0", "DESKTOP 0 1,0"), listOf(fresh, a).map(::place))
+    }
+
+    @Test
+    fun `apps that go into a new folder give up their cells, the others keep theirs`() {
+        val a = onPage("a", 0, 0, 0)
+        val b = onPage("b", 0, 1, 0)
+        val c = onPage("c", 0, 2, 0)
+        apply(pages = listOf(listOf(entry(folder = "Pair", apps = listOf("b", "a")))))
+        val made = layout.items.filterIsInstance<FolderItem>().single()
+        assertEquals("DESKTOP 0 0,0", place(made))
+        assertEquals(listOf(b, a), made.children)
+        assertEquals("DESKTOP 0 2,0", place(c))
+    }
+
+    @Test
+    fun `a new folder of apps from outside goes around the items nobody mentions`() {
+        val a = onPage("a", 0, 0, 0)
+        val first = app("first").also { refs["a1"] = it }
+        val second = app("second").also { refs["a2"] = it }
+        apply(pages = listOf(listOf(entry(folder = "Pair", apps = listOf("a1", "a2")))))
+        val made = layout.items.filterIsInstance<FolderItem>().single()
+        assertEquals("DESKTOP 0 1,0", place(made))
+        assertEquals(listOf(first, second), made.children)
+        assertEquals("DESKTOP 0 0,0", place(a))
+    }
+
+    @Test
+    fun `a folder named inside another folder is not taken as mentioned and keeps its cell`() {
+        val inner = folder("inner", onPage("a", 0, 0, 0), onPage("b", 0, 1, 0))
+        val c = onPage("c", 0, 2, 0)
+        val d = onPage("d", 0, 3, 0)
+        apply(pages = listOf(listOf(entry(folder = "Outer", apps = listOf("inner", "c", "d")))))
+        assertEquals("DESKTOP 0 0,0", place(inner))
+        val outer = layout.items.filterIsInstance<FolderItem>().single { it.title == "Outer" }
+        assertEquals("DESKTOP 0 1,0", place(outer))
+        assertEquals(listOf(c, d), outer.children)
+    }
+
+    @Test
+    fun `a removed item gives up its cell`() {
+        val a = onPage("a", 0, 0, 0)
+        val b = onPage("b", 0, 1, 0)
+        val fresh = app("fresh").also { refs["a1"] = it }
+        apply(pages = listOf(listOf(entry("a1"))), remove = setOf("a"))
+        assertEquals("DESKTOP 0 0,0", place(fresh))
+        assertEquals("DESKTOP 0 1,0", place(b))
+        assertFalse(layout.items.any { it === a })
+    }
+
+    @Test
+    fun `a new item on the second page leaves the first page alone`() {
+        val a = onPage("a", 0, 0, 0)
+        val b = onPage("b", 1, 0, 0)
+        val fresh = app("fresh").also { refs["a1"] = it }
+        apply(pages = listOf(emptyList(), listOf(entry("a1"))))
+        assertEquals("DESKTOP 1 1,0", place(fresh))
+        assertEquals(listOf("DESKTOP 0 0,0", "DESKTOP 1 0,0"), listOf(a, b).map(::place))
+    }
+
+    @Test
+    fun `a page full of items nobody mentions still takes a new one, and one of them moves on`() {
+        val old = (0 until 20).map { onPage("n$it", 0, it % 4, it / 4) }
+        val fresh = app("fresh").also { refs["a1"] = it }
+        apply(pages = listOf(listOf(entry("a1"))))
+        assertEquals("DESKTOP 0 0,0", place(fresh))
+        assertEquals(19, old.count { it.page == 0 })
+        assertEquals("DESKTOP 1 0,0", place(old[0]))
+        assertEquals(21, layout.items.size)
+        assertEquals(21, LayoutRules.check(layout, "full page").size)
+    }
+
+    @Test
+    fun `a new item without a cell does not sit on a widget or on an item nobody mentions`() {
+        val widget = WidgetItem(7, "com.w", "com.w.Provider", 0).apply { spanX = 2; spanY = 2 }
+        assertTrue(layout.place(widget, Container.DESKTOP, 0, 0, 0))
+        val a = onPage("a", 0, 2, 0)
+        val fresh = app("fresh").also { refs["a1"] = it }
+        apply(pages = listOf(listOf(entry("a1"))))
+        assertEquals("DESKTOP 0 3,0", place(fresh))
+        assertEquals("DESKTOP 0 2,0", place(a))
+        assertEquals("DESKTOP 0 0,0", place(widget))
+    }
+
+    @Test
+    fun `a new dock item without a slot goes around the dock items nobody mentions`() {
+        val a = inDock("a", 0)
+        val b = inDock("b", 1)
+        val c = onPage("c", 0, 0, 0)
+        apply(dock = listOf(entry("c")))
+        assertEquals(listOf("DOCK 0 0,0", "DOCK 0 1,0", "DOCK 0 2,0"), listOf(a, b, c).map(::place))
+    }
+
+    @Test
+    fun `a dock item that is mentioned gives up its slot to the entries before it`() {
+        val a = inDock("a", 0)
+        val b = inDock("b", 1)
+        val c = onPage("c", 0, 0, 0)
+        apply(dock = listOf(entry("c"), entry("a")))
+        assertEquals(listOf("DOCK 0 0,0", "DOCK 0 2,0", "DOCK 0 1,0"), listOf(c, a, b).map(::place))
+    }
+
+    @Test
+    fun `a full dock of items nobody mentions still takes a new one, and one of them moves to a page`() {
+        val old = (0 until 4).map { inDock("d$it", it) }
+        val c = onPage("c", 0, 0, 0)
+        apply(dock = listOf(entry("c")))
+        assertEquals("DOCK 0 0,0", place(c))
+        assertEquals(Container.DESKTOP, old[0].container)
+        assertEquals(listOf("DOCK 0 1,0", "DOCK 0 2,0", "DOCK 0 3,0"), old.drop(1).map(::place))
+        assertEquals(5, layout.items.size)
+    }
+
+    @Test
+    fun `a folder whose apps all go elsewhere gives up its cell`() {
+        val a = onPage("a", 0, 0, 0)
+        val b = onPage("b", 0, 3, 3)
+        folder("f", a, b)
+        val c = onPage("c", 0, 1, 0)
+        apply(pages = listOf(listOf(entry("a"), entry("b"))))
+        assertEquals(listOf("DESKTOP 0 0,0", "DESKTOP 0 2,0", "DESKTOP 0 1,0"), listOf(a, b, c).map(::place))
+        assertTrue(layout.items.none { it is FolderItem })
+    }
+
+    @Test
+    fun `a folder that keeps one app keeps its cell for it`() {
+        val a = onPage("a", 0, 0, 0)
+        val b = onPage("b", 0, 3, 3)
+        folder("f", a, b)
+        apply(pages = listOf(listOf(entry("a"))))
+        assertEquals(listOf("DESKTOP 0 1,0", "DESKTOP 0 0,0"), listOf(a, b).map(::place))
+        assertTrue(layout.items.none { it is FolderItem })
+    }
+
+    @Test
+    fun `an item keeps its cell when the folder that was put there goes away`() {
+        val a = onPage("a", 0, 0, 0)
+        val b = onPage("b", 0, 3, 3)
+        folder("f", a, b)
+        val stays = onPage("stays", 0, 2, 2)
+        apply(pages = listOf(listOf(entry("f", x = 2, y = 2), entry("a", x = 0, y = 1), entry("b", x = 1, y = 1))))
+        assertEquals("DESKTOP 0 2,2", place(stays))
+        assertEquals(listOf("DESKTOP 0 0,1", "DESKTOP 0 1,1"), listOf(a, b).map(::place))
+        assertTrue(layout.items.none { it is FolderItem })
+    }
+
+    @Test
+    fun `an item whose cell was given away does not push its neighbours on`() {
+        val a = onPage("a", 0, 0, 0)
+        val b = onPage("b", 0, 1, 0)
+        val c = onPage("c", 0, 0, 1)
+        val d = onPage("d", 0, 1, 1)
+        val fresh = app("fresh").also { refs["a1"] = it }
+        apply(pages = listOf(listOf(entry("a1", x = 0, y = 0))))
+        assertEquals("DESKTOP 0 0,0", place(fresh))
+        assertEquals(listOf("DESKTOP 0 1,0", "DESKTOP 0 0,1", "DESKTOP 0 1,1"), listOf(b, c, d).map(::place))
+        assertEquals(0, a.page)
+        assertEquals(5, layout.items.size)
+    }
+
+    @Test
+    fun `a dock item whose slot was given away does not push a page item on`() {
+        val a = inDock("a", 0)
+        val b = onPage("b", 0, 0, 0)
+        val c = onPage("c", 0, 1, 0)
+        val fresh = app("fresh").also { refs["a1"] = it }
+        apply(dock = listOf(entry("a1", x = 0)))
+        assertEquals("DOCK 0 0,0", place(fresh))
+        assertEquals(listOf("DESKTOP 0 0,0", "DESKTOP 0 1,0"), listOf(b, c).map(::place))
+        assertEquals(Container.DESKTOP, a.container)
+    }
+
+    @Test
     fun `an item named twice is placed once, where it was named first`() {
         val a = onPage("a", 0, 0, 0)
         apply(pages = listOf(listOf(entry("a", x = 3, y = 0)), listOf(entry("a", x = 1, y = 1))), dock = emptyList())

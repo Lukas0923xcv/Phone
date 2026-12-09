@@ -111,11 +111,34 @@ object ArrangementBuilder {
             return take(item)
         }
 
+        // What the spec does not mention stays where it is. An entry without a position goes around
+        // those cells and slots, so that "put this app on the first page" moves nothing else. They
+        // still hold their old place here: nothing touches them before the entries are placed.
+        val mentioned: MutableSet<HomeItem> = Collections.newSetFromMap(IdentityHashMap())
+        fun mention(ref: String?, intoFolder: Boolean) {
+            val item = ref?.let { cache.getOrPut(it) { resolve(it) } } ?: return
+            if (!intoFolder || canLiveInFolder(item)) mentioned.add(item)
+        }
+        for (ref in spec.remove) mention(ref, false)
+        for (entry in spec.dock + spec.pages.flatten()) {
+            mention(entry.ref, false)
+            entry.apps?.forEach { mention(it, true) }
+        }
+        // A folder all of whose apps the spec takes elsewhere goes away, so its cell is to be had.
+        val staying = oldTop.filter { it !in mentioned && (it !is FolderItem || it.children.any { child -> child !in mentioned }) }
+        fun keepsSlot(slot: Int) = staying.any { it.container == Container.DOCK && it.x == slot }
+        fun keepsCell(page: Int, x: Int, y: Int) = staying.any {
+            it.container == Container.DESKTOP && it.page == page &&
+                x >= it.x && x < it.x + it.spanX && y >= it.y && y < it.y + it.spanY
+        }
+
         for (ref in spec.remove) lookup(ref)?.let { if (it !is WidgetItem) take(it) }
 
         for (entry in spec.dock) {
             val item = build(entry) ?: continue
-            val slot = entry.x?.takeIf { layout.isRegionFree(Container.DOCK, 0, it, 0, 1, 1) } ?: layout.firstFreeDockSlot()
+            val slot = entry.x?.takeIf { layout.isRegionFree(Container.DOCK, 0, it, 0, 1, 1) }
+                ?: (0 until layout.dockSlots).firstOrNull { layout.isRegionFree(Container.DOCK, 0, it, 0, 1, 1) && !keepsSlot(it) }
+                ?: layout.firstFreeDockSlot()
             if (slot == null || !layout.place(item, Container.DOCK, 0, slot, 0)) layout.placeAnywhere(item)
         }
 
@@ -124,52 +147,70 @@ object ArrangementBuilder {
             layout.ensurePageCount(page + 1)
             for (entry in entries) {
                 val item = build(entry) ?: continue
-                placeOnPage(layout, item, page, entry.x, entry.y)
+                placeOnPage(layout, item, page, entry.x, entry.y) { x, y -> keepsCell(page, x, y) }
             }
         }
 
-        // Everything the spec left out keeps a place, where it was if that cell is still free.
+        // An entry can put a folder somewhere and a later entry take apps out of it. What is left
+        // with fewer than two apps is no folder any more. That is settled before the items the spec
+        // left out come back, so that a folder that went away does not keep one of them out of its cell.
+        for (folder in layout.items.filterIsInstance<FolderItem>()) layout.dissolveIfSmall(folder)
+
+        // Everything the spec left out keeps a place: where it was if that cell is still free. Those
+        // go first, so that an item whose cell was given away does not take the cell of another one
+        // on its way and send it off in turn.
+        val displaced = ArrayList<Pair<HomeItem, Placement>>()
         for (item in oldTop) {
             if (item in used) continue
             val kept = if (item is FolderItem) settle(item) else item
             if (kept == null) continue
             used.add(kept)
             val old = oldPositions[item] ?: Placement(0, 0, 0)
-            if (item.container == Container.DOCK &&
-                layout.isRegionFree(Container.DOCK, 0, old.x, 0, 1, 1) &&
-                layout.place(kept, Container.DOCK, 0, old.x, 0)
-            ) {
-                continue
+            val back = if (item.container == Container.DOCK) {
+                layout.isRegionFree(Container.DOCK, 0, old.x, 0, 1, 1) && layout.place(kept, Container.DOCK, 0, old.x, 0)
+            } else {
+                if (old.page < HomeLayout.MAX_PAGES) layout.ensurePageCount(old.page + 1)
+                layout.place(kept, Container.DESKTOP, old.page, old.x, old.y)
             }
+            if (!back) displaced += kept to old
+        }
+        for ((kept, old) in displaced) {
             kept.container = Container.DESKTOP
-            placeOnPage(layout, kept, old.page, old.x, old.y)
+            placeOnPage(layout, kept, old.page, old.x, old.y) { _, _ -> false }
         }
         for ((item, page) in orphans) {
             if (item in used) continue
             used.add(item)
             layout.placeAnywhere(item, page.coerceIn(0, layout.pageCount - 1))
         }
-        // An entry can put a folder somewhere and a later entry take apps out of it. What is left
-        // with fewer than two apps is no folder any more.
-        for (folder in layout.items.filterIsInstance<FolderItem>()) layout.dissolveIfSmall(folder)
         layout.trimEmptyPages()
         return Result(unknown.distinct())
     }
 
-    private fun placeOnPage(layout: HomeLayout, item: HomeItem, page: Int, x: Int?, y: Int?) {
+    /** [kept] says whether a cell of the page belongs to an item that stays where it is. */
+    private fun placeOnPage(layout: HomeLayout, item: HomeItem, page: Int, x: Int?, y: Int?, kept: (Int, Int) -> Boolean) {
         if (page < HomeLayout.MAX_PAGES) layout.ensurePageCount(page + 1)
         if (x != null && y != null) {
             if (layout.place(item, Container.DESKTOP, page, x, y)) return
             val near = layout.findFreeCell(Container.DESKTOP, page, item.spanX, item.spanY, x, y)
             if (near != null && layout.place(item, Container.DESKTOP, page, near.x, near.y)) return
         } else if (page < layout.pageCount) {
-            // Without a position the item takes the next free cell in reading order.
-            for (cy in 0..layout.rows - item.spanY) {
-                for (cx in 0..layout.columns - item.spanX) {
-                    if (layout.place(item, Container.DESKTOP, page, cx, cy)) return
+            // Without a position the item takes the next free cell in reading order: first one that
+            // nothing is about to keep, and only on a page without such a cell one that is.
+            for (around in listOf(true, false)) {
+                for (cy in 0..layout.rows - item.spanY) {
+                    for (cx in 0..layout.columns - item.spanX) {
+                        if (around && covers(item, cx, cy, kept)) continue
+                        if (layout.place(item, Container.DESKTOP, page, cx, cy)) return
+                    }
                 }
             }
         }
         layout.placeAnywhere(item, page.coerceIn(0, layout.pageCount - 1))
+    }
+
+    private fun covers(item: HomeItem, x: Int, y: Int, kept: (Int, Int) -> Boolean): Boolean {
+        for (cy in y until y + item.spanY) for (cx in x until x + item.spanX) if (kept(cx, cy)) return true
+        return false
     }
 }
