@@ -8,6 +8,7 @@ Run: python3 ci/smoke_selftest.py
 import importlib.util
 import os
 import sys
+import time
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1435,18 +1436,84 @@ class Picker(smoke.Device):
         return self.screen if not self.chosen else tree()
 
 picker = Picker(old_picker, late=3)
-smoke.pick_newest_photo(picker)
+smoke.pick_photo(picker)
 assert picker.taps == [(178, 578)], picker.taps
 confirming = Picker(new_picker)
-smoke.pick_newest_photo(confirming)
+smoke.pick_photo(confirming)
 assert confirming.taps == [(135, 433), (870, 2340)], confirming.taps
 assert any("wants a confirmation: 'Done'" in e for e in confirming.events), confirming.events
 try:
-    smoke.pick_newest_photo(Picker(screen_of(n("android.widget.FrameLayout", "[0,0][1080,2400]", pkg=MEDIA, children=
+    smoke.pick_photo(Picker(screen_of(n("android.widget.FrameLayout", "[0,0][1080,2400]", pkg=MEDIA, children=
         n("android.widget.TextView", "[40,320][1000,380]", pkg=MEDIA, text="No photos yet")))))
     raise AssertionError("a picker without photos must fail the step")
 except smoke.Failed as error:
     assert "found no photo" in str(error) and MEDIA in str(error) and "No photos yet" in str(error), str(error)
+
+# What run 48249057418 met on Android 13 and 14: the test picture is not the first photo of the grid.
+# The step looks for its date instead of trusting the order.
+def grid(pkg, descs):
+    cells = ""
+    for i, desc in enumerate(descs):
+        left, top = (i % 3) * 362, 1409 + (i // 3) * 362
+        cells += n("android.widget.FrameLayout", f"[{left},{top}][{left + 355},{top + 355}]", pkg=pkg, desc=desc, clickable="true",
+                   children=n("android.widget.ImageView", f"[{left + 4},{top + 4}][{left + 351},{top + 351}]", pkg=pkg))
+    return screen_of(n("android.widget.FrameLayout", "[0,1000][1080,2400]", pkg=pkg, children=cells))
+
+dated = ["Photo taken on Jun 12, 2026, 12:00:00 PM", "Photo taken on Jun 20, 2026, 12:00:00 PM",
+         "Photo taken on Jun 11, 2026, 12:00:00 PM", "Photo taken on Jun 10, 2026, 12:00:00 PM"]
+wanted = Picker(grid(MEDIA, dated))
+smoke.pick_photo(wanted, smoke.PICTURE_LABELS)
+assert wanted.taps == [(539, 1586)], wanted.taps
+assert any("Jun 20, 2026" in e and "Jun 12, 2026" in e for e in wanted.events), wanted.events
+assert not any("so the first one is taken" in e for e in wanted.events), wanted.events
+
+# The newer picker writes the day first.
+newer = Picker(grid(NEW, ["Photo, 12 Jun 2026", "Photo, 11 Jun 2026", "Photo, 20 Jun 2026"]))
+smoke.pick_photo(newer, smoke.PICTURE_LABELS)
+assert newer.taps == [(901, 1586)], newer.taps
+
+class Clock:
+    """Time that passes only when the code under test waits, so a 15-second wait takes none."""
+    def __init__(self):
+        self.now = 1_000_000.0
+    def time(self):
+        return self.now
+    def sleep(self, seconds):
+        self.now += seconds
+
+real_time = smoke.time
+smoke.time = Clock()
+try:
+    # The picker takes the test picture in a little later: the step waits for it.
+    class Syncing(Picker):
+        def __init__(self, before, after, dumps):
+            super().__init__(before)
+            self.after = after
+            self.dumps = dumps
+        def dump(self):
+            self.dumps -= 1
+            if self.dumps < 0:
+                self.screen = self.after
+            return super().dump()
+    syncing = Syncing(grid(MEDIA, dated[:1] + dated[2:]), grid(MEDIA, dated), dumps=6)
+    smoke.pick_photo(syncing, smoke.PICTURE_LABELS)
+    assert syncing.taps == [(539, 1586)], syncing.taps
+
+    # Never there: after 15 seconds the first photo, and the log says so.
+    started = smoke.time.time()
+    missing = Picker(grid(MEDIA, dated[:1] + dated[2:]))
+    smoke.pick_photo(missing, smoke.PICTURE_LABELS)
+    assert missing.taps == [(177, 1586)], missing.taps
+    waited = smoke.time.time() - started
+    assert 15 <= waited <= 20, waited
+    assert any("so the first one is taken" in e for e in missing.events), missing.events
+finally:
+    smoke.time = real_time
+
+# A pushed file carries the day the step gives it, and the pickers describe that day in these words.
+assert time.strftime("%b %d, %Y", time.strptime(smoke.PICTURE_DAY, "%Y-%m-%d")) in smoke.PICTURE_LABELS
+assert time.strftime("%d %b %Y", time.strptime(smoke.PICTURE_DAY, "%Y-%m-%d")) in smoke.PICTURE_LABELS
+assert smoke.PICTURE_DAY > "2026-06-12"
 
 print("picture self-test OK")
 

@@ -2514,25 +2514,45 @@ def step_claude_wallpaper(d, claude):
     d.shot("claude-wallpaper")
 
 
-def pick_newest_photo(d):
-    """Taps the newest photo in Android's photo picker, and its button to confirm where there is one."""
+def pick_photo(d, wanted=None):
+    """Taps a photo in Android's photo picker, and its button to confirm where there is one.
+
+    With `wanted`, the photo whose description holds one of those words (a date in the forms the
+    pickers use, as they describe each photo by the day it was taken). The picker's order is not trusted for that: on Android 13
+    and 14 a picture dated "now" did not come first. Without a match, the first photo of the grid.
+    """
     nodes = []
     deadline = time.time() + 40
     cells = []
+    chosen = None
+    first_seen = None
     while time.time() < deadline:
         nodes = d.dump()
         d.dismiss_not_responding(nodes)
         cells = photo_cells(nodes, d.width)
-        if cells:
+        if cells and wanted is None:
             break
+        if cells:
+            chosen = next((c for c in cells if any(w.lower() in f"{c.desc} {c.text}".lower() for w in wanted)), None)
+            if chosen is not None:
+                break
+            # The picker may still be taking in the newest picture. It gets a while to show it.
+            first_seen = first_seen or time.time()
+            if time.time() - first_seen > 15:
+                break
         time.sleep(0.7)
     if not cells:
         d.shot("photo-picker-unknown")
         picker = sorted({n.pkg for n in nodes if in_picker(n)})
         raise Failed(f"found no photo in Android's photo picker (packages {picker}). On screen: {d.texts(nodes)}")
-    d.log(f"the photo picker shows {len(cells)} photos; the first: '{cells[0].desc or cells[0].text}' at {cells[0].box}")
+    seen = "; ".join(f"'{(c.desc or c.text)[:60]}' at {c.box}" for c in cells[:8])
+    d.log(f"the photo picker shows {len(cells)} photos: {seen}")
+    if chosen is None:
+        if wanted is not None:
+            d.log(f"no photo is described with {' or '.join(wanted)}, so the first one is taken")
+        chosen = cells[0]
     d.shot("photo-picker")
-    d.tap(cells[0])
+    d.tap(chosen)
     # A picker that waits for a confirmation shows a button for it.
     time.sleep(1.5)
     nodes = d.dump()
@@ -2541,6 +2561,11 @@ def pick_newest_photo(d):
     if confirm is not None:
         d.log(f"the photo picker wants a confirmation: '{confirm.text}'")
         d.tap(confirm)
+
+
+# The day of the test picture, and how the pickers name it in their descriptions of the photos.
+PICTURE_DAY = "2026-06-20"
+PICTURE_LABELS = ("Jun 20, 2026", "20 Jun 2026")
 
 
 def step_claude_picture(d, claude):
@@ -2552,9 +2577,13 @@ def step_claude_picture(d, claude):
     path = os.path.join(d.out_dir, name)
     # Larger than Claude reads, so the launcher has to scale it down: 2000 x 3000 pixels.
     write_png(path, 2000, 3000, orange)
+    # A fixed day after the three photos of the wallpaper step. "Now" depends on the emulator's
+    # clock, and on Android 13 and 14 a picture dated now came after them in the picker.
+    stamp = calendar.timegm(time.strptime(PICTURE_DAY + " 12:00", "%Y-%m-%d %H:%M"))
+    os.utime(path, (stamp, stamp))
     d.adb("push", path, f"/sdcard/Pictures/{name}")
-    # Today's date, so it is the newest photo and comes first in the picker.
-    d.sh(f"touch /sdcard/Pictures/{name}")
+    d.sh(f"touch -t {PICTURE_DAY.replace('-', '')}1200 /sdcard/Pictures/{name}")
+    d.log(f"the emulator's clock: {d.sh('date').strip()}")
     d.sh(f"content call --uri content://media --method scan_file --arg /sdcard/Pictures/{name}")
     d.sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/{name}")
     try:
@@ -2595,7 +2624,7 @@ def step_claude_picture(d, claude):
     if panel.attach is None:
         raise Failed("the panel has no button to attach a picture")
     d.tap(panel.attach)
-    pick_newest_photo(d)
+    pick_photo(d, PICTURE_LABELS)
     panel = d.wait_panel(lambda p: len(p.pictures) == 1, "the chosen picture in the panel", timeout=40)
     d.shot("claude-picture-attached")
     d.ask(words)
@@ -2646,7 +2675,7 @@ def step_claude_picture(d, claude):
     if "[Picture P1]" not in panel.conversation:
         raise Failed("the chat with the picture is gone after a trip to the home screen")
     d.tap(panel.attach)
-    pick_newest_photo(d)
+    pick_photo(d, PICTURE_LABELS)
     panel = d.wait_panel(lambda p: len(p.pictures) == 1, "the picture chosen a second time", timeout=40)
     d.tap(panel.pictures[0])
     d.wait_panel(lambda p: not p.pictures, "the panel without the picture after a tap on it")
@@ -3251,6 +3280,10 @@ def main():
             detail = str(error) if isinstance(error, Failed) else traceback.format_exc()
             results.append((name, "FAIL", detail))
             d.log(f"FAIL: {name}: {detail}")
+            # What the stand-in for Claude refused, in case the step stopped before it asked.
+            if claude.fake is not None:
+                for problem in claude.fake.take_problems():
+                    d.log(f"the stand-in for Claude: {problem}")
             try:
                 d.shot(f"FAIL-step{index + 1}")
                 d.log("on screen: " + d.texts(d.dump()))
