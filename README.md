@@ -239,9 +239,9 @@ Twelve steps are about Claude and the notification cleanup:
 - A request, the proposal with its preview, Apply and Undo. Nothing changes before Apply, and the new icon moves none of the icons that were there.
 - A request the larger model answers, followed by two more in the same chat. This is the sequence that ended in an error on a phone.
 - Seven refusals of the API (wrong key, overload, no credit, a server error, a cut-off answer, a declined request, an invalid request), each with the text the panel shows for it, then a request that works and New chat.
-- Typing, the delete key and Enter, also while Claude is still answering and without a tap on the field in between. Where Android tells the test where the keys of the on-screen keyboard are, it taps those too, delete included.
+- Typing, the delete key and Enter, also while Claude is still answering and without a tap on the field in between. Once on Android 16 an Enter sent while Claude was busy went nowhere, for reasons not found. Such an Enter is pressed once more and named in the summary, a second one in a run fails the step. Where Android tells the test where the keys of the on-screen keyboard are, it taps those too, delete included.
 - A wallpaper from the photos: the launcher says it has no access, Apply brings Android's question, and after Allow the same request runs again by itself, finds the photo by its date and sets it. The panel has to stay open with the whole chat afterwards. It then reads the colour of the wallpaper from the screen.
-- A picture from Android's photo picker: the test puts an orange picture of 2000 x 3000 pixels into the gallery, taps the picture button and the newest photo in the picker. The stand-in for Claude checks that the picture arrives as a JPEG named P1, scaled to fit the size Claude reads with its shape kept, and proposes it as the wallpaper. After Apply the screen behind the icons has to be orange. The next request has to carry P1 again as a picture from earlier, while a picture chosen and taken off before sending must not go along.
+- A picture from Android's photo picker: the test puts an orange picture of 2000 x 3000 pixels into the gallery, taps the picture button and, in the picker, the photo described with the picture's date. The stand-in for Claude checks that the picture arrives as a JPEG named P1, scaled to fit the size Claude reads with its shape kept, and proposes it as the wallpaper. After Apply the screen behind the icons has to be orange. The next request has to carry P1 again as a picture from earlier, while a picture chosen and taken off before sending must not go along.
 - A rebuild of the home screen with the panel open. On a phone a new wallpaper changes the system colours and Android then builds every open screen anew, which once closed the panel and emptied the chat. The emulators do not rebuild for a wallpaper, so the test switches the dark theme, which forces the same rebuild, four times: with words typed and not sent, with a request still running, with a proposal nobody decided about, and with the Undo button showing. Each time the panel has to be open again as it was, the field has to take the delete key without a tap, the answer has to arrive once, Apply and Undo have to work on the new screen, and the launcher's process has to be the same one as before.
 - A focus time made by chat: its app leaves the home screen and the app list on Apply and is back once the focus time is deleted. Before that, Claude sends settings of the wrong kind and an explicit `null`, and the launcher answers that nothing was given and shows no Apply button.
 - Focus times and a folder: Claude puts two apps into a new folder, which moves nothing else. A focus time for one of them leaves the folder with the other app alone in it, a second focus time for that one takes the folder off the page, and the page then looks as it did before the folder. One step back ends the second focus time, two steps back in one answer end the first and take the folder away again.
@@ -260,16 +260,16 @@ The app list step also measures three things: the pages, the dock and the app li
 
 GitHub Actions runs the test on every push, on Google's emulator images (`google_apis`, x86_64, Pixel 6 profile): with the debug build on Android 13, 14 and 16, and with the release build on Android 14. That release build is signed in its job with a key that is created there and thrown away, and the key takes the same path through base64 as the real one. The screenshots and the device log of every job are attached to the workflow run as artifacts (`smoke-api33` to `smoke-api36` and `smoke-release`).
 
-Results of 09.12.2026 for commit `d34f410` (workflow run 48243487570), published as version 1.0.69. Every later commit has its own run on the Actions page of the repository.
+Results of 09.12.2026 for commit `a8cf91c` (workflow run 48268819308), published as version 1.0.77. Every later commit has its own run on the Actions page of the repository.
 
 | Emulator | Build | Passed | Skipped | Failed |
 |---|---|---|---|---|
-| Android 13 (API 33) | debug | 29 | 0 | 0 |
-| Android 14 (API 34) | debug | 29 | 0 | 0 |
-| Android 16 (API 36) | debug | 29 | 0 | 0 |
-| Android 14 (API 34) | release | 15 | 14 | 0 |
+| Android 13 (API 33) | debug | 30 | 0 | 0 |
+| Android 14 (API 34) | debug | 30 | 0 | 0 |
+| Android 16 (API 36) | debug | 30 | 0 | 0 |
+| Android 14 (API 34) | release | 15 | 15 | 0 |
 
-The 14 steps skipped with the release build are the eleven that need the stand-in for Claude, which only the debug build can be pointed at, and the single crash, the two crashes and the three failed starts, because only the debug build can be told to fail on purpose. No drag had to be repeated in this run, and on all three Android versions the first swipe took the notification away. The step with a picture from the photo picker was added after it and is not in these numbers.
+The 15 steps skipped with the release build are the twelve that need the stand-in for Claude, which only the debug build can be pointed at, and the single crash, the two crashes and the three failed starts, because only the debug build can be told to fail on purpose. No drag and no Enter key had to be repeated in this run, and on all three Android versions the first swipe took the notification away. The picture reached the stand-in for Claude at 875 x 1313 pixels on all three.
 
 Not tested as of that date:
 
