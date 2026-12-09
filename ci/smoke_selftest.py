@@ -551,10 +551,19 @@ assert panel.after("again").strip() == "second answer"
 SHELL = "com.android.shell"
 
 class Shade(smoke.Device):
-    """A notification shade. lose: swipes that do nothing. slow: seconds Android takes to remove after a swipe."""
-    def __init__(self, lose=0, slow=0, stuck=False, late_shade=0, gone_by_itself=False, needs_millis=0, logged=""):
+    """A notification shade. lose: swipes that do nothing. slow: seconds Android takes to remove after a swipe.
+
+    full_width: the row goes only when the finger moved more than the screen is wide, as on the
+    Android 14 emulator, where a slow finger lifts without speed and the menu behind the row stays
+    visible until the row has moved its whole width. edge_ends: a swipe that ends beyond the edge
+    of the screen does nothing, for an emulator that would drop such a touch.
+    """
+    def __init__(self, lose=0, slow=0, stuck=False, late_shade=0, gone_by_itself=False, needs_millis=0, logged="",
+                 full_width=False, edge_ends=False):
         super().__init__("/nonexistent")
         self.lose = lose
+        self.full_width = full_width
+        self.edge_ends = edge_ends
         # What Android's own log holds, and when the screen was last read.
         self.logged = logged
         self.read_at = None
@@ -607,6 +616,10 @@ class Shade(smoke.Device):
             assert 60 < x1 < self.width - 60, command
             # Far enough for the row to count as moved, or quick enough to be thrown out.
             counts = (abs(x2 - x1) >= self.width * 0.6 or millis <= 300) and millis >= self.needs_millis
+            if self.full_width:
+                counts = counts and abs(x2 - x1) > self.width
+            if self.edge_ends and not 0 <= x2 < self.width:
+                counts = False
             if self.expanded and self.showing and not self.stuck and counts:
                 if self.lose > 0:
                     self.lose -= 1
@@ -630,13 +643,42 @@ class Shade(smoke.Device):
 shade = Shade()
 shade.swipe_notification_away("smoke_tag", "Weekly digest")
 assert not shade.showing and len(shade.swipes) == 1 and not shade.expanded and shade.put_back == 0
-assert shade.swipes[0][0] < 200 and shade.swipes[0][1] > 1000, shade.swipes
+# The first try carries the finger twice the width of the screen, past its right edge.
+assert shade.swipes == [(129, 2289)], shade.swipes
+
+# Android 14: a row moved less than its whole width springs back. The first try already moves it further.
+shade = Shade(full_width=True)
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert not shade.showing and len(shade.swipes) == 1 and shade.swipe_repeats == 0, shade.swipes
+# The same from the other side, when the first try is lost.
+shade = Shade(full_width=True, lose=1)
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert not shade.showing and shade.swipes == [(129, 2289), (950, -1209)], shade.swipes
+# The tries of run 48236681890, which all ended at the edge, fail on this shade as they failed on the Android 14 emulator.
+current = smoke.NOTIFICATION_SWIPES
+smoke.NOTIFICATION_SWIPES = tuple((origin, 0.995 if origin < 0.5 else 0.005, millis)
+                                  for origin, millis in [(0.12, 1500), (0.88, 1500), (0.12, 900), (0.88, 900),
+                                                         (0.12, 2500), (0.88, 2500), (0.12, 3500), (0.88, 4500)])
+shade = Shade(full_width=True)
+try:
+    shade.swipe_notification_away("smoke_tag", "Weekly digest")
+    raise AssertionError("swipes that end at the edge must not take the row away on this shade")
+except smoke.Failed:
+    pass
+finally:
+    smoke.NOTIFICATION_SWIPES = current
+assert len(shade.swipes) == 8 and shade.showing, shade.swipes
+# An emulator that drops a touch beyond the edge of the screen still gets a try that ends at the edge, as the third.
+shade = Shade(edge_ends=True)
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+assert not shade.showing and shade.swipes == [(129, 2289), (950, -1209), (129, 1074)], shade.swipes
+assert shade.swipe_repeats == 2 and any("went at swipe 3, from x=129 over 1500 ms" in line for line in shade.events), shade.events
 
 # A swipe that does nothing is followed by one from the other side.
 shade = Shade(lose=1)
 shade.swipe_notification_away("smoke_tag", "Weekly digest")
 assert not shade.showing and len(shade.swipes) == 2
-assert shade.swipes[1][0] > 900 and shade.swipes[1][1] < 50, shade.swipes
+assert shade.swipes[1][0] > 900 and shade.swipes[1][1] < 0, shade.swipes
 
 # Android takes its time to remove the notification. The shade stays open until it is gone.
 shade = Shade(slow=6)
@@ -661,15 +703,21 @@ try:
 except smoke.Failed as error:
     assert "could not be swiped away" in str(error) and "Weekly digest" in str(error), str(error)
 assert len(shade.swipes) == len(smoke.NOTIFICATION_SWIPES) == 8 and not shade.expanded
-assert [start < end for start, end in shade.swipes] == [True, False] * 4, shade.swipes
-assert shade.millis == [1500, 1500, 900, 900, 2500, 2500, 3500, 4500], shade.millis
+assert [start < end for start, end in shade.swipes] == [True, False, True, True, False, False, True, True], shade.swipes
+assert shade.millis == [1500, 1500, 1500, 2500, 2500, 1500, 3500, 900], shade.millis
 # Every try starts near a side and crosses most of the width: the row has to end far from its place.
-assert [start for start, _ in shade.swipes] == [129, 950] * 4, shade.swipes
+assert [start for start, _ in shade.swipes] == [129, 950, 129, 129, 950, 950, 129, 129], shade.swipes
 assert all(abs(end - start) >= shade.width * 0.75 for start, end in shade.swipes), shade.swipes
+# Six tries end beyond the edge, at least twice the width from where they start, and two end at the edge.
+beyond = [(start, end) for start, end in shade.swipes if not 0 <= end < shade.width]
+assert len(beyond) == 6 and all(abs(end - start) >= shade.width * 1.99 for start, end in beyond), beyond
+assert [(start, end) for start, end in shade.swipes if 0 <= end < shade.width] == [(129, 1074), (950, 5)], shade.swipes
+# Both sides get a try beyond the edge within the first two.
+assert shade.swipes[0][1] > shade.width and shade.swipes[1][1] < 0, shade.swipes
 # Each try that did nothing says where the finger went, what the row did and what Android's log said.
 stayed = [line for line in shade.events if "left the notification" in line]
 assert len(stayed) == 8 and all("its row lies where it was" in line and "Weekly digest" in line for line in stayed), stayed
-assert "from x=129 to x=1075 over 1500 ms" in stayed[0], stayed[0]
+assert "from x=129 to x=2289 over 1500 ms" in stayed[0] and "from x=950 to x=-1209 over 1500 ms" in stayed[1], stayed[:2]
 assert all(line.endswith("Android's log names no cause") for line in stayed), stayed[0]
 # Lines of Android's log that may explain a swipe that did nothing are passed on, and other lines are not.
 shade = Shade(lose=1, logged=(
@@ -692,7 +740,7 @@ assert all(millis >= 800 and isinstance(origin, float) for origin, _, millis in 
 # A phone that needs a slower swipe than the first ones gets one, and the summary can say how many did nothing.
 shade = Shade(needs_millis=3000)
 shade.swipe_notification_away("smoke_tag", "Weekly digest")
-assert not shade.showing and shade.millis == [1500, 1500, 900, 900, 2500, 2500, 3500] and shade.swipe_repeats == 6, (shade.millis, shade.swipe_repeats)
+assert not shade.showing and shade.millis == [1500, 1500, 1500, 2500, 2500, 1500, 3500] and shade.swipe_repeats == 6, (shade.millis, shade.swipe_repeats)
 assert sum("left the notification" in line for line in shade.events) == 6, shade.events
 # One swipe that works is not counted and not logged.
 shade = Shade()
