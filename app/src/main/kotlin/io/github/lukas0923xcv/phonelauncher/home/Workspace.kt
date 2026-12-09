@@ -9,7 +9,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.OverScroller
-import kotlin.math.abs
 
 /**
  * The home screen pages side by side, moved with a horizontal swipe. It also
@@ -138,9 +137,7 @@ class Workspace(context: Context) : ViewGroup(context) {
             MotionEvent.ACTION_MOVE -> {
                 if (paging) return true
                 velocityTracker?.addMovement(ev)
-                val dx = ev.x - downX
-                val dy = ev.y - downY
-                if (abs(dx) > touchSlop && abs(dx) > abs(dy)) {
+                if (GestureMath.isPageTurn(ev.x - downX, ev.y - downY, touchSlop)) {
                     startPaging(ev)
                     return true
                 }
@@ -163,11 +160,7 @@ class Workspace(context: Context) : ViewGroup(context) {
                 if (emptyTouch) detector.onTouchEvent(ev)
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!paging) {
-                    val dx = ev.x - downX
-                    val dy = ev.y - downY
-                    if (abs(dx) > touchSlop && abs(dx) > abs(dy)) startPaging(ev)
-                }
+                if (!paging && GestureMath.isPageTurn(ev.x - downX, ev.y - downY, touchSlop)) startPaging(ev)
                 if (paging) {
                     dragBy(lastX - ev.x)
                     lastX = ev.x

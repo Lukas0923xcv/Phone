@@ -6,7 +6,6 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import io.github.lukas0923xcv.phonelauncher.ui.dp
-import kotlin.math.abs
 
 /**
  * The root of the home screen. It sees every touch first, which is what the
@@ -98,13 +97,16 @@ class DragLayer(context: Context) : FrameLayout(context) {
                 if (swallowing) return true
                 if (!swiping && swipeAllowed && isVerticalSwipe(ev)) swiping = true
                 if (swiping && !fired) {
-                    val dy = ev.y - downY
-                    if (dy < -triggerDistance) {
-                        fired = true
-                        host?.onSwipeUp()
-                    } else if (dy > triggerDistance) {
-                        fired = true
-                        host?.onSwipeDown()
+                    when (GestureMath.swipeAt(ev.y - downY, triggerDistance)) {
+                        GestureMath.Swipe.UP -> {
+                            fired = true
+                            host?.onSwipeUp()
+                        }
+                        GestureMath.Swipe.DOWN -> {
+                            fired = true
+                            host?.onSwipeDown()
+                        }
+                        GestureMath.Swipe.NONE -> Unit
                     }
                 }
             }
@@ -117,9 +119,6 @@ class DragLayer(context: Context) : FrameLayout(context) {
         return true
     }
 
-    private fun isVerticalSwipe(ev: MotionEvent): Boolean {
-        val dx = ev.x - downX
-        val dy = ev.y - downY
-        return abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.5f
-    }
+    private fun isVerticalSwipe(ev: MotionEvent): Boolean =
+        GestureMath.isVerticalSwipe(ev.x - downX, ev.y - downY, touchSlop)
 }
