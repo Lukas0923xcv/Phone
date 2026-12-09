@@ -552,9 +552,12 @@ SHELL = "com.android.shell"
 
 class Shade(smoke.Device):
     """A notification shade. lose: swipes that do nothing. slow: seconds Android takes to remove after a swipe."""
-    def __init__(self, lose=0, slow=0, stuck=False, late_shade=0, gone_by_itself=False, needs_millis=0):
+    def __init__(self, lose=0, slow=0, stuck=False, late_shade=0, gone_by_itself=False, needs_millis=0, logged=""):
         super().__init__("/nonexistent")
         self.lose = lose
+        # What Android's own log holds, and when the screen was last read.
+        self.logged = logged
+        self.read_at = None
         # A phone so slow that a swipe shorter than this arrives as too few points to count.
         self.needs_millis = needs_millis
         self.millis = []
@@ -588,8 +591,15 @@ class Shade(smoke.Device):
             self.expanded = False
         elif command == "cmd notification list":
             return "0|com.android.shell|2020|smoke_tag|2000\n" if self.showing else ""
+        elif command.startswith("date +"):
+            return "12-09 05:00:00.000\n"
+        elif command.startswith("logcat -d"):
+            assert "-t '12-09 05:00:00.000'" in command, command
+            return self.logged
         elif command.startswith("input swipe "):
             x1, y1, x2, y2, millis = [int(v) for v in command.split()[2:]]
+            # The shade was left alone for a while after it was read.
+            assert self.read_at is not None and clock.time() - self.read_at >= smoke.SHADE_REST_SECONDS, command
             self.swipes.append((x1, x2))
             self.millis.append(millis)
             assert y1 == y2 == 610, command
@@ -607,6 +617,7 @@ class Shade(smoke.Device):
 
     def dump(self):
         self.tick()
+        self.read_at = clock.time()
         if not self.expanded or not self.showing:
             return tree()
         if self.late_shade > 0:
@@ -649,15 +660,26 @@ try:
     raise AssertionError("a notification that stays must fail the step")
 except smoke.Failed as error:
     assert "could not be swiped away" in str(error) and "Weekly digest" in str(error), str(error)
-assert len(shade.swipes) == len(smoke.NOTIFICATION_SWIPES) == 6 and not shade.expanded
-assert [start < end for start, end in shade.swipes] == [True, False] * 3, shade.swipes
-assert shade.millis == [1500, 2500, 200, 200, 3500, 4500], shade.millis
-# The two quick ones start on the title, the slow ones near a side.
-assert [start for start, _ in shade.swipes] == [129, 950, 440, 440, 129, 950], shade.swipes
-# Each try that did nothing says where the finger went and what the row did.
+assert len(shade.swipes) == len(smoke.NOTIFICATION_SWIPES) == 8 and not shade.expanded
+assert [start < end for start, end in shade.swipes] == [True, False] * 4, shade.swipes
+assert shade.millis == [1500, 1500, 900, 900, 2500, 2500, 3500, 4500], shade.millis
+# Every try starts near a side and crosses most of the width: the row has to end far from its place.
+assert [start for start, _ in shade.swipes] == [129, 950] * 4, shade.swipes
+assert all(abs(end - start) >= shade.width * 0.75 for start, end in shade.swipes), shade.swipes
+# Each try that did nothing says where the finger went, what the row did and what Android's log said.
 stayed = [line for line in shade.events if "left the notification" in line]
-assert len(stayed) == 6 and all("its row lies where it was" in line and "Weekly digest" in line for line in stayed), stayed
+assert len(stayed) == 8 and all("its row lies where it was" in line and "Weekly digest" in line for line in stayed), stayed
 assert "from x=129 to x=1075 over 1500 ms" in stayed[0], stayed[0]
+assert all(line.endswith("Android's log names no cause") for line in stayed), stayed[0]
+# Lines of Android's log that may explain a swipe that did nothing are passed on, and other lines are not.
+shade = Shade(lose=1, logged=(
+    "12-09 05:00:01.100 I/Choreographer( 900): Skipped 47 frames!  The application may be doing too much work on its main thread.\n"
+    "12-09 05:00:01.200 D/WifiService( 500): scan results\n"
+    "12-09 05:00:01.300 W/InputDispatcher( 500): Dropping event because the window is gone\n"))
+shade.swipe_notification_away("smoke_tag", "Weekly digest")
+stayed = [line for line in shade.events if "left the notification" in line]
+assert len(stayed) == 1 and "Android's log meanwhile: " in stayed[0], stayed
+assert "Skipped 47 frames" in stayed[0] and "Dropping event" in stayed[0] and "WifiService" not in stayed[0], stayed[0]
 
 # Three lost swipes in a row are still survived.
 shade = Shade(lose=3)
@@ -665,13 +687,13 @@ shade.swipe_notification_away("smoke_tag", "Weekly digest")
 assert not shade.showing and len(shade.swipes) == 4
 assert shade.swipe_repeats == 3 and any("went at swipe 4" in line for line in shade.events), shade.events
 
-# The first two tries are slow enough for the row to follow the finger.
-assert all(millis >= 1000 for _, _, millis in smoke.NOTIFICATION_SWIPES[:2])
+# Every try is slow enough for the row to follow the finger, and none takes its start from the title.
+assert all(millis >= 800 and isinstance(origin, float) for origin, _, millis in smoke.NOTIFICATION_SWIPES)
 # A phone that needs a slower swipe than the first ones gets one, and the summary can say how many did nothing.
 shade = Shade(needs_millis=3000)
 shade.swipe_notification_away("smoke_tag", "Weekly digest")
-assert not shade.showing and shade.millis == [1500, 2500, 200, 200, 3500] and shade.swipe_repeats == 4, (shade.millis, shade.swipe_repeats)
-assert sum("left the notification" in line for line in shade.events) == 4, shade.events
+assert not shade.showing and shade.millis == [1500, 1500, 900, 900, 2500, 2500, 3500] and shade.swipe_repeats == 6, (shade.millis, shade.swipe_repeats)
+assert sum("left the notification" in line for line in shade.events) == 6, shade.events
 # One swipe that works is not counted and not logged.
 shade = Shade()
 shade.swipe_notification_away("smoke_tag", "Weekly digest")

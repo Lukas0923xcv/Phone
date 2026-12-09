@@ -250,24 +250,22 @@ The emulator test is checked itself before it runs: `ci/smoke_selftest.py` tries
 
 A drag in the emulator test begins with a long press. In the runs of 08.12.2026 two such presses never became a drag, and the move after them was a swipe that opened the notifications or the app list. One cause lies in the launcher: when an app changes in the background, the launcher rebuilds its icons, and an icon that is replaced under a resting finger loses its long press. Whether that happened in those two runs is not proven, the emulator may also just have been late. Since then the launcher holds a rebuild back while a finger is on the screen or an icon is dragged, and catches up when the finger lifts (`RebuildGate`, with a randomized test of touches, drags and changes in any order). The test still checks what every drag did and repeats one that never started, holding longer. It does not repeat a drag that dropped the item in the wrong cell, it names every repeat in its summary, and more than three repeats in one run fail the run.
 
-A notification is swiped away slowly, over 1.5 seconds. A quick swipe reaches a slow emulator as two or three points, the row has then moved too little to count, and it springs back. On the Android 14 emulator one notification still stayed after four slow swipes (run of 08.12.2026, commit `e0921b8`), for a reason the log did not show. The test now waits until the banner of a new notification is gone, tries slow and quick swipes from both sides, six in all, and logs for every swipe that did nothing where the row lay afterwards. The summary names every such swipe.
+A notification is swiped away slowly, over 0.9 to 4.5 seconds and across nearly the whole width. A quick swipe reaches a slow emulator as two or three points, the row has then moved too little to count, and it springs back. Slow swipes are not reliable there either: in the run of 09.12.2026 for commit `239f69f` the Android 16 emulator took both notifications at the first swipe, while on Android 13 and 14 the row stayed where it was for two to three slow swipes and all four quick ones before a later slow swipe took it (9 swipes without effect on Android 14, 4 on Android 13). The cause is not known. A guess that fits: the test reads the screen right before it swipes, Android is still busy with that when the finger goes down, the first move comes late, and the row takes the touch for a long press. The test therefore leaves the shade alone for 2.5 seconds before each swipe, has dropped the quick swipes, tries up to eight slow ones from both sides, and logs for every swipe that did nothing where the row lay afterwards and what Android's own log said meanwhile. The summary names every such swipe.
 
 The app list step also measures three things: the pages, the dock and the app list keep clear of the status bar and the navigation bar, the open app list covers the home screen completely, and the status bar stays readable above it.
 
 GitHub Actions runs the test on every push, on Google's emulator images (`google_apis`, x86_64, Pixel 6 profile): with the debug build on Android 13, 14 and 16, and with the release build on Android 14. That release build is signed in its job with a key that is created there and thrown away, and the key takes the same path through base64 as the real one. The screenshots and the device log of every job are attached to the workflow run as artifacts (`smoke-api33` to `smoke-api36` and `smoke-release`).
 
-Results of 07.12.2026 for commit `6252e10` (workflow run 47814390200), before the two colour measurements were added and before Android 8.0 and 10 were dropped. Every later commit has its own run on the Actions page of the repository.
+Results of 09.12.2026 for commit `239f69f` (workflow run 48231492940), published as version 1.0.48. Every later commit has its own run on the Actions page of the repository.
 
 | Emulator | Build | Passed | Skipped | Failed |
 |---|---|---|---|---|
-| Android 8.0 (API 26) | debug | 17 | 1 | 0 |
-| Android 10 (API 29) | debug | 17 | 1 | 0 |
-| Android 13 (API 33) | debug | 18 | 0 | 0 |
-| Android 14 (API 34) | debug | 18 | 0 | 0 |
-| Android 16 (API 36) | debug | 18 | 0 | 0 |
-| Android 14 (API 34) | release | 15 | 3 | 0 |
+| Android 13 (API 33) | debug | 27 | 0 | 0 |
+| Android 14 (API 34) | debug | 27 | 0 | 0 |
+| Android 16 (API 36) | debug | 27 | 0 | 0 |
+| Android 14 (API 34) | release | 15 | 12 | 0 |
 
-The step skipped on Android 8.0 and 10 is double tap to lock. The test can send two taps quickly enough only from Android 11 on. On Android 8.0 there is nothing to test, because Android lets apps switch the display off only from version 9 on. The three steps skipped with the release build are the single crash, the two crashes and the three failed starts, because only the debug build can be told to fail on purpose.
+The twelve steps skipped with the release build are the nine that need the stand-in for Claude, which only the debug build can be pointed at, and the single crash, the two crashes and the three failed starts, because only the debug build can be told to fail on purpose. No drag had to be repeated in this run. The step in which Android rebuilds the home screen under the open Claude panel was added after it and is not in these numbers.
 
 Not tested as of that date:
 

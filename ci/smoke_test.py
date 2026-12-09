@@ -52,16 +52,27 @@ DRAG_HOLD = 1.2
 # How often one drag is tried, and how many repeats a whole run may need before it fails.
 DRAG_TRIES = 3
 MAX_DRAG_REPEATS = 3
-# The tries at swiping a notification away: where the finger goes down (a part of the width, or
-# "title" for the middle of the notification's title), which side it moves to, and the milliseconds.
+# The tries at swiping a notification away: the part of the width where the finger goes down, the
+# side it moves to, and the milliseconds. All of them cross nearly the whole width, slowly enough
+# for the row to follow. Quick swipes from the title were tried in the runs of 08. and 09.12.2026
+# and never took a notification away on the Android 13 and 14 emulators.
 NOTIFICATION_SWIPES = (
     (0.12, 1, 1500),
+    (0.88, 0, 1500),
+    (0.12, 1, 900),
+    (0.88, 0, 900),
+    (0.12, 1, 2500),
     (0.88, 0, 2500),
-    ("title", 1, 200),
-    ("title", 0, 200),
     (0.12, 1, 3500),
     (0.88, 0, 4500),
 )
+# How long the shade is left alone between the look at it and the swipe. Reading the screen
+# connects an accessibility service for a moment. A guess that fits the logs, not a proven cause:
+# a finger that goes down while Android is still busy with that waits too long for its first move
+# to count, the row takes it for a long press, and the rest of the swipe is ignored.
+SHADE_REST_SECONDS = 2.5
+# What in Android's own log may explain a swipe that did nothing.
+SWIPE_LOG = r"Skipped \d+ frames|Davey!|ANR in|InputDispatcher.*([Dd]rop|[Cc]ancel)|[Ll]ong.?press|NotificationGuts|[Ff]alsing"
 # How long Android shows a new notification as a banner at the top of the screen.
 HEADS_UP_SECONDS = 6
 
@@ -1165,9 +1176,10 @@ class Device:
         Android removes a row that was let go more than about half its width from where it lay,
         or that was still moving fast. On a slow emulator a quick swipe arrives as two or three
         points: the row has then moved too little, its speed cannot be told, and it springs back.
-        So the first tries are slow enough for the row to follow the finger all the way. On one
-        emulator a row still stayed after four slow swipes, so quick ones from the title follow,
-        and every try that did nothing is logged with what the row did.
+        So every try is slow enough for the row to follow the finger all the way. On the Android 13
+        and 14 emulators a row still stayed after several such swipes and went at a later one, so
+        there are eight tries, and each one that did nothing is logged with what the row did and
+        with what Android's own log said meanwhile.
         """
         seen = ""
         # While a new notification still shows as a banner at the top, its row in the shade is not at rest.
@@ -1185,10 +1197,12 @@ class Device:
                 self.sh("cmd statusbar collapse")
                 time.sleep(1)
                 continue
-            x, y = node.center()
+            _, y = node.center()
             # Never from the very edge of the screen, where a swipe means "back".
-            start = x if origin == "title" else int(self.width * origin)
+            start = int(self.width * origin)
             end = self.width - 5 if target > 0.5 else 5
+            time.sleep(SHADE_REST_SECONDS)
+            since = self.clock()
             self.sh(f"input swipe {start} {y} {end} {y} {millis}")
             # The row first slides out, and only then Android takes the notification away. Closing
             # the shade before that would put it back.
@@ -1199,8 +1213,11 @@ class Device:
                     gone = True
                     break
             if not gone:
+                said = self.log_since(since, SWIPE_LOG, limit=3) if since else []
                 self.log(f"a swipe from x={start} to x={end} over {millis} ms left the notification '{title}': "
-                         + self.row_after_swipe(title, node))
+                         + self.row_after_swipe(title, node)
+                         + (". Android's log meanwhile: " + " || ".join(line[:160] for line in said) if said
+                            else ". Android's log names no cause"))
             self.sh("cmd statusbar collapse")
             time.sleep(1)
             if gone:
