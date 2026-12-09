@@ -545,11 +545,16 @@ class DropMathTest {
             val overDock = random.nextInt(4) == 0 && held !is WidgetItem
             val x = random.nextInt(520) - 40f
             val y = random.nextInt(700) - 40f
+            // Some of what lies there is hidden by a focus time. The held item is not: it was on the screen to be held.
+            val unseen = layout.items.filter { it !== held && it !is WidgetItem && random.nextInt(4) == 0 }
+            val unseenAt = unseen.map { listOf(it.container.ordinal, it.page, it.x, it.y) }
+            val hidden: (HomeItem) -> Boolean = { item -> unseen.any { it === item } }
             val found = when {
                 random.nextInt(10) == 0 -> DropTarget.Bar
-                overDock -> DropMath.targetOnGrid(layout, held, Container.DOCK, 0, dock, x, y)
-                else -> DropMath.targetOnGrid(layout, held, Container.DESKTOP, random.nextInt(2), grid, x, y)
+                overDock -> DropMath.targetOnGrid(layout, held, Container.DOCK, 0, dock, x, y, hidden)
+                else -> DropMath.targetOnGrid(layout, held, Container.DESKTOP, random.nextInt(2), grid, x, y, hidden)
             }
+            if (found is DropTarget.Folder) assertFalse("round $round: a folder with an icon nobody sees", hidden(found.occupant))
             if (found is DropTarget.Place) {
                 // An offered place is free: nothing but the held item lies in it.
                 for (cx in found.x until found.x + found.spanX) for (cy in found.y until found.y + found.spanY) {
@@ -564,6 +569,9 @@ class DropMathTest {
                 layout.remove(it)
             }
             LayoutRules.check(layout, "round $round after")
+            // What a focus time hides lies where it lay, whatever was dropped on its cell.
+            assertEquals("round $round", unseenAt, unseen.map { listOf(it.container.ordinal, it.page, it.x, it.y) })
+            assertTrue("round $round", unseen.all { item -> layout.items.any { it === item } })
             val everything = layout.allItemsDeep()
             val after = everything.filter { it !== held && it !is FolderItem && carried.none { c -> c === it } }
             // Nobody else is lost or doubled by a drop.
