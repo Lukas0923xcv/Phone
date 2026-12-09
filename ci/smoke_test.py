@@ -2109,9 +2109,14 @@ def step_claude_request(d, claude):
                          "the note 'Done.' with the Undo button")
     d.wait_home(lambda h: h.page_icon(picked["name"]), f"{picked['name']} on the first page after Apply")
     d.shot("claude-applied")
-    moved = moved_by(before, arrangement(Home(d.dump())), picked["name"])
-    if room and moved:
-        raise Failed(f"the page had a free cell, and still the new app moved what was there: {moved}")
+    behind = Home(d.dump())
+    if not behind.valid or behind.page.box != home.page.box or behind.dock.box != home.dock.box:
+        # With the keyboard up the page may be laid out differently. The step for the folder compares with the panel closed.
+        d.log("The page is laid out differently under the open panel, so what the new app moved is not compared here")
+    else:
+        moved = moved_by(before, arrangement(behind), picked["name"])
+        if room and moved:
+            raise Failed(f"the page had a free cell, and still the new app moved what was there: {moved}")
 
     d.tap(panel.undo)
     d.wait_panel(lambda p: p.undo is None and "Taken back." in p.conversation, "the note 'Taken back.'")
