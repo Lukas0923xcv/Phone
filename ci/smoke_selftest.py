@@ -876,3 +876,91 @@ assert home.page_icon("Maps").contains((405, 1242)) and len(phone.drags) == 1 an
 # The summary names repeated drags, so a run that needed them does not look like one that did not.
 assert "drag_repeats" in open(smoke.__file__, encoding="utf-8").read().split("===== SUMMARY =====")[0].split("results = []")[1]
 print("drag self-test OK")
+
+# Telling a rebuilt home screen from the one before, on made-up answers of Android.
+TOP = """TASK 10159:io.github.lukas0923xcv.phonelauncher.debug id=7 userId=0
+  ACTIVITY io.github.lukas0923xcv.phonelauncher.debug/io.github.lukas0923xcv.phonelauncher.HomeAlias 3a8f21c pid=4321
+    Local Activity {instance} State:
+      mResumed=true mStopped=false mFinished=false
+      mChangingConfigurations=false
+    Local FragmentActivity 77aa11 State:
+"""
+OTHER_APP = """TASK 10100:com.android.settings id=9 userId=0
+  ACTIVITY com.android.settings/.Settings 5b1c2d3 pid=999
+    Local Activity 1111111 State:
+      mResumed=false
+"""
+
+class Themed(smoke.Device):
+    """A phone that rebuilds the home screen some looks after the dark theme was switched, or never."""
+    def __init__(self, night="no", rebuild_after=2, top=TOP, answers=True):
+        super().__init__("/nonexistent")
+        self.night = night
+        self.rebuild_after = rebuild_after
+        self.top = top
+        self.answers = answers
+        self.instance = 0xabc100
+        self.looks_left = None
+        self.events = []
+        self.switched = []
+
+    def log(self, text):
+        self.events.append(text)
+
+    def sh(self, command, timeout=90):
+        if command == "cmd uimode night":
+            return f"Night mode: {self.night}\n" if self.answers else "Unknown command\n"
+        if command.startswith("cmd uimode night "):
+            wanted = command.split()[-1]
+            self.switched.append(wanted)
+            if wanted != self.night and self.rebuild_after is not None:
+                self.looks_left = self.rebuild_after
+            self.night = wanted
+            return ""
+        if command == "dumpsys activity top":
+            if self.looks_left is not None:
+                self.looks_left -= 1
+                if self.looks_left <= 0:
+                    self.looks_left = None
+                    self.instance += 1
+            return OTHER_APP + self.top.replace("{instance}", format(self.instance, "x"))
+        return ""
+
+phone = Themed()
+assert phone.night_mode() == "no" and Themed(night="yes").night_mode() == "yes" and Themed(night="auto").night_mode() == "auto"
+assert Themed(answers=False).night_mode() == ""
+# The object of this launcher's home screen, not the one of another app in the list.
+assert phone.home_instance() == "abc100", phone.home_instance()
+assert Themed(top=TOP.replace(".HomeAlias", ".home.HomeActivity")).home_instance() == "abc100"
+# Another screen of the launcher on top, or none at all, is no home screen.
+assert Themed(top=TOP.replace(".HomeAlias", ".settings.SettingsActivity")).home_instance() == ""
+assert Themed(top="").home_instance() == ""
+assert Themed(top=TOP.replace("phonelauncher.debug/", "otherlauncher/")).home_instance() == ""
+
+# The switch is followed until the new screen is there.
+phone = Themed(rebuild_after=3)
+assert phone.rebuild_home("yes") == "abc101" and phone.switched == ["yes"]
+assert any("abc100 became abc101" in line for line in phone.events), phone.events
+assert phone.rebuild_home("no") == "abc102" and phone.switched == ["yes", "no"]
+# A phone that does not rebuild fails the step and does not hang.
+phone = Themed(rebuild_after=None)
+try:
+    phone.rebuild_home("yes")
+    raise AssertionError("a home screen that stays the same object must fail the step")
+except smoke.Failed as error:
+    assert "did not build the home screen anew" in str(error), str(error)
+# Switching to the theme that is on already rebuilds nothing, which fails as well.
+phone = Themed(night="yes")
+try:
+    phone.rebuild_home("yes")
+    raise AssertionError("no rebuild must fail the step")
+except smoke.Failed:
+    pass
+# Without a home screen on top there is nothing to compare with.
+phone = Themed(top="")
+try:
+    phone.rebuild_home("yes")
+    raise AssertionError("an unknown home screen must fail the step")
+except smoke.Failed as error:
+    assert "does not tell" in str(error) and phone.switched == [], str(error)
+print("rebuild self-test OK")

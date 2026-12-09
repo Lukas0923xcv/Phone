@@ -641,6 +641,42 @@ class Device:
                 return match.group(1)
         return ""
 
+    def night_mode(self):
+        """Android's setting for the dark theme: 'yes', 'no', or another word such as 'auto'."""
+        match = re.search(r"Night mode:\s*(\w+)", self.sh("cmd uimode night"))
+        return match.group(1).lower() if match else ""
+
+    def home_instance(self):
+        """A name for the home screen object that is showing. Android gives a rebuilt screen a new one."""
+        out = self.sh("dumpsys activity top", timeout=60)
+        ours = False
+        for line in out.splitlines():
+            words = line.split()
+            if words[:1] == ["ACTIVITY"]:
+                ours = len(words) > 1 and words[1].startswith(APP_ID + "/") and (
+                    words[1].endswith(".HomeAlias") or words[1].endswith(".HomeActivity"))
+            elif ours:
+                match = re.match(r"\s*Local Activity (\w+) State", line)
+                if match:
+                    return match.group(1)
+        return ""
+
+    def rebuild_home(self, night):
+        """Makes Android build the home screen anew by switching the dark theme, and waits for the new one."""
+        before = self.home_instance()
+        if not before:
+            raise Failed("Android does not tell which home screen object is showing, so a rebuild cannot be told")
+        self.sh(f"cmd uimode night {night}")
+        deadline = time.time() + 40
+        while time.time() < deadline:
+            time.sleep(1)
+            now = self.home_instance()
+            if now and now != before:
+                self.log(f"Android rebuilt the home screen for the dark theme '{night}': {before} became {now}")
+                time.sleep(1.5)
+                return now
+        raise Failed(f"Android did not build the home screen anew after the dark theme was switched to '{night}'")
+
     def asleep(self):
         out = self.sh("dumpsys power | grep mWakefulness=")
         return "Asleep" in out or "Dozing" in out
@@ -1954,15 +1990,8 @@ def step_claude_setup(d, claude):
     claude.ready = True
 
 
-def step_claude_request(d, claude):
-    """A request, Claude's proposal, Apply and Undo."""
-    fake = claude.need()
-    home = d.go_home()
-    before = arrangement(home)
-    on_home = home.names()
-    picked = {}
-    words = "put one more app on the first page"
-
+def one_more_app(on_home, picked):
+    """Two answers of the stand-in: a tool call that puts one app nobody placed yet on the first page, then words."""
     def place_an_app(request):
         state = request.first_text
         listed = re.findall(r'^  (a\d+) "([^"]+)"', state, re.M)
@@ -1980,7 +2009,19 @@ def step_claude_request(d, claude):
             raise AssertionError(f"the launcher answered the tool call with {results}")
         return fake_claude.text(f"I would put {picked['name']} on the first page.")
 
-    fake.expect(place_an_app, after_the_tool)
+    return place_an_app, after_the_tool
+
+
+def step_claude_request(d, claude):
+    """A request, Claude's proposal, Apply and Undo."""
+    fake = claude.need()
+    home = d.go_home()
+    before = arrangement(home)
+    on_home = home.names()
+    picked = {}
+    words = "put one more app on the first page"
+
+    fake.expect(*one_more_app(on_home, picked))
     d.open_panel(new_chat=True)
     d.shot("claude-panel")
     d.ask(words)
@@ -2372,6 +2413,108 @@ def step_claude_wallpaper(d, claude):
     d.shot("claude-wallpaper")
 
 
+def step_claude_rebuild(d, claude):
+    """Android builds the home screen anew while the panel is open, as it does when the dark theme
+    or the system colours change. The chat, words not sent yet, a running request, a proposal and
+    the Undo button have to be there afterwards."""
+    fake = claude.need()
+    home = d.go_home()
+    before = arrangement(home)
+    on_home = home.names()
+    original = d.night_mode()
+    light, dark = ("no", "yes")
+    if original not in (light, dark):
+        d.sh(f"cmd uimode night {light}")
+        time.sleep(6)
+    base = dark if original == dark else light
+    other = light if base == dark else dark
+    process = d.sh(f"pidof {APP_ID}").strip()
+    try:
+        # A chat and a few words that were typed and not sent.
+        first_words = "remember the word lighthouse"
+        fake.expect(fake_claude.text("Noted."))
+        d.open_panel(new_chat=True)
+        d.ask(first_words)
+        d.wait_panel(lambda p: not p.busy and "Noted." in p.conversation, "the first answer")
+        d.type_text("half")
+        d.wait_panel(lambda p: p.typed.lower() == "half", "words typed and not sent")
+        d.rebuild_home(other)
+        panel = d.wait_panel(lambda p: "Noted." in p.conversation,
+                             "the panel open again with the chat after the home screen was rebuilt", timeout=40)
+        d.shot("claude-after-rebuild")
+        if first_words not in panel.conversation.lower():
+            raise Failed(f"after the rebuild the chat lacks the request: {panel.conversation[-300:]}")
+        if panel.typed.lower() != "half":
+            raise Failed(f"after the rebuild the input field holds {panel.typed!r} instead of the words typed before")
+        if panel.busy or panel.apply is not None:
+            raise Failed("after the rebuild the panel is busy or shows a proposal nobody asked for")
+        # The field takes keys right away, without a tap on it.
+        for _ in range(4):
+            d.sh("input keyevent KEYCODE_DEL")
+        d.wait_panel(lambda p: p.typed == "", "the delete key to empty the field after the rebuild, without a tap on it")
+
+        # A request that is still running when the home screen is rebuilt.
+        fake.expect(fake_claude.text("Lighthouse.", delay=25.0))
+        d.type_text("which word")
+        d.sh("input keyevent KEYCODE_ENTER")
+        d.wait_panel(lambda p: p.busy and p.typed == "", "the second request on its way")
+        d.rebuild_home(base)
+        panel = d.wait_panel(lambda p: True, "the panel open again after the second rebuild", timeout=40)
+        if not panel.busy:
+            d.log("the answer came before the home screen was rebuilt, so a request running through a rebuild was not tried")
+        panel = d.wait_panel(lambda p: not p.busy and "Lighthouse." in p.conversation,
+                             "the answer to the request that ran through the rebuild", timeout=90)
+        said = panel.conversation.lower()
+        places = [said.find(part) for part in (first_words, "noted.", "which word", "lighthouse.")]
+        if -1 in places or places != sorted(places):
+            raise Failed(f"after the second rebuild the chat is out of order or incomplete: {panel.conversation[-400:]}")
+        if panel.conversation.count("Lighthouse.") != 1:
+            raise Failed(f"the answer shows {panel.conversation.count('Lighthouse.')} times")
+        if first_words not in fake.chats[-1].first_text.lower():
+            raise Failed("the request sent after the rebuild does not know the chat before it")
+        claude.check()
+
+        # A proposal nobody decided about yet, then Apply on the new screen.
+        picked = {}
+        fake.expect(*one_more_app(on_home, picked))
+        d.ask("put one more app on the first page")
+        panel = d.wait_panel(lambda p: p.apply is not None and not p.busy, "Claude's proposal with the Apply button")
+        preview = panel.preview
+        d.rebuild_home(other)
+        panel = d.wait_panel(lambda p: p.apply is not None, "the proposal with its Apply button after the rebuild", timeout=40)
+        d.shot("claude-proposal-after-rebuild")
+        if panel.preview != preview:
+            raise Failed(f"after the rebuild the preview shows {panel.preview} instead of {preview}")
+        behind = Home(d.dump())
+        if behind.valid and behind.page_icon(picked["name"]) is not None:
+            raise Failed("the rebuild carried the proposal out before Apply was tapped")
+        d.tap(panel.apply)
+        d.wait_panel(lambda p: p.undo is not None and "Done." in p.conversation and p.apply is None,
+                     "the note 'Done.' with the Undo button")
+        d.wait_home(lambda h: h.page_icon(picked["name"]), f"{picked['name']} on the first page after Apply")
+
+        # The Undo button is still there after one more rebuild, and takes the change back.
+        d.rebuild_home(base)
+        panel = d.wait_panel(lambda p: p.undo is not None, "the Undo button after the rebuild", timeout=40)
+        d.tap(panel.undo)
+        d.wait_panel(lambda p: p.undo is None and "Taken back." in p.conversation, "the note 'Taken back.'")
+        after = arrangement(d.go_home())
+        if after != before:
+            raise Failed(f"Undo after a rebuild did not bring the arrangement back: {after} instead of {before}")
+        claude.check()
+        now = d.sh(f"pidof {APP_ID}").strip()
+        if now != process:
+            raise Failed(f"the launcher's process was started anew (process {process} before, {now} after), "
+                         "so the chat was kept by luck or not at all")
+        crashes = d.own_crashes()
+        if crashes:
+            raise Failed("the launcher crashed while its home screen was rebuilt:\n" + crashes[0])
+    finally:
+        if d.night_mode() != original:
+            d.sh(f"cmd uimode night {original}")
+            time.sleep(6)
+
+
 def step_claude_focus(d, claude):
     """A focus time made by chat hides its app and gives it back, and a muddled setting changes nothing."""
     fake = claude.need()
@@ -2683,6 +2826,7 @@ def main():
         ("Claude: refusals in plain words, New chat", lambda: step_claude_errors(d, claude), ON),
         ("Claude: typing, deleting, sending while Claude answers", lambda: step_claude_typing(d, claude), ON),
         ("Claude: a wallpaper from the photos", lambda: step_claude_wallpaper(d, claude), ON),
+        ("Claude: the chat stays when Android rebuilds the home screen", lambda: step_claude_rebuild(d, claude), ON),
         ("Claude: a focus time hides an app, a muddled setting changes nothing", lambda: step_claude_focus(d, claude), ON),
         ("Notifications: counting, learning, a rule, asking Claude", lambda: step_notifications(d, claude), ON),
         ("Arrangement survives a restart and an update", lambda: step_restart_and_update(d, apk), ON),
