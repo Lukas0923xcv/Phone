@@ -349,7 +349,7 @@ class AssistantController(
         val layout = app.layouts.layout
         val folderIds = layout.items.filterIsInstance<FolderItem>().map { it.id }.toSet()
         val choice = AutoSort.parse(answer, fresh.size, folderIds)
-        app.claude.addChange(
+        val recorded = app.claude.addChange(
             ClaudeData.Change(
                 System.currentTimeMillis(),
                 activity.getString(R.string.auto_sort_change, fresh.joinToString(", ") { it.label }),
@@ -372,7 +372,7 @@ class AssistantController(
             }
         }
         if (names.isEmpty()) {
-            app.claude.history().firstOrNull()?.let { app.claude.removeChange(it.time) }
+            app.claude.removeChange(recorded)
             return
         }
         app.layouts.save()

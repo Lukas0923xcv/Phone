@@ -593,6 +593,107 @@ class ClaudeDataTest {
     }
 
     @Test
+    fun `a change keeps its own time when no other change has it`() {
+        val data = data()
+        assertEquals(7L, data.addChange(change(7)))
+        assertEquals(9L, data.addChange(change(9)))
+        assertEquals(listOf(9L, 7L), data.history().map { it.time })
+    }
+
+    @Test
+    fun `two changes in the same millisecond are kept apart`() {
+        val data = data()
+        val first = data.addChange(change(7, "first"))
+        val second = data.addChange(change(7, "second"))
+        assertEquals(7L, first)
+        assertEquals(8L, second)
+        assertEquals(listOf("second", "first"), data.history().map { it.description })
+        assertEquals(listOf("second", "first"), data().history().map { it.description })
+    }
+
+    @Test
+    fun `undoing the newer of two changes from the same millisecond leaves the older one`() {
+        val data = data()
+        val first = data.addChange(change(7, "first"))
+        val second = data.addChange(change(7, "second"))
+        data.removeChange(second)
+        assertEquals(listOf("first"), data.history().map { it.description })
+        data.removeChange(first)
+        assertTrue(data.history().isEmpty())
+    }
+
+    @Test
+    fun `a change in a taken millisecond moves on to the next free one`() {
+        val data = data()
+        data.addChange(change(7))
+        data.addChange(change(8))
+        assertEquals(9L, data.addChange(change(7, "late")))
+        assertEquals(10L, data.addChange(change(7, "later")))
+        assertEquals(listOf(10L, 9L, 8L, 7L), data.history().map { it.time })
+        assertEquals("later", data.history().first().description)
+    }
+
+    @Test
+    fun `a change that moves to another millisecond keeps everything else`() {
+        val data = data()
+        data.addChange(change(7))
+        val moved = data.addChange(change(7, "moved"))
+        val read = data().history().first { it.time == moved }
+        assertEquals("moved", read.description)
+        assertEquals("{\"layout\":7}", read.layoutBefore)
+        assertEquals(4, read.settingsBefore.getInt("columns"))
+    }
+
+    @Test
+    fun `many changes in one millisecond each get their own entry and undo one by one`() {
+        val data = data()
+        val times = (1..ClaudeData.MAX_HISTORY).map { data.addChange(change(1000, "n$it")) }
+        assertEquals(ClaudeData.MAX_HISTORY, times.toSet().size)
+        assertEquals(ClaudeData.MAX_HISTORY, data.history().size)
+        val undone = ArrayList<String>()
+        while (true) {
+            val last = data.history().firstOrNull() ?: break
+            undone += last.description
+            data.removeChange(last.time)
+        }
+        assertEquals((ClaudeData.MAX_HISTORY downTo 1).map { "n$it" }, undone)
+    }
+
+    @Test
+    fun `changes in the same millisecond from several threads are all kept apart`() {
+        val data = data()
+        val start = CountDownLatch(1)
+        val returned = java.util.Collections.synchronizedList(ArrayList<Long>())
+        val threads = (0 until 4).map { t ->
+            Thread {
+                start.await()
+                for (i in 0 until 5) returned += data.addChange(change(500, "t$t-$i"))
+            }.also { it.start() }
+        }
+        start.countDown()
+        threads.forEach { it.join(30_000) }
+        assertEquals((500L until 520L).toSet(), returned.toSet())
+        assertEquals((519L downTo 500L).toList(), data.history().map { it.time })
+    }
+
+    @Test
+    fun `whoever records a change keeps the time the history gives back`() {
+        val module = File(System.getProperty("phone.app.dir") ?: ".").canonicalFile
+        val sources = File(module, "src/main/kotlin").walkTopDown().filter { it.name.endsWith(".kt") }.toList()
+        val calls = sources.flatMap { file ->
+            Regex("""([^\n]*)app\.claude\.addChange\(""").findAll(file.readText()).map { file.name to it.groupValues[1] }.toList()
+        }
+        assertTrue(calls.map { it.first }.containsAll(listOf("ActionRunner.kt", "AssistantController.kt")))
+        for ((name, before) in calls) {
+            assertTrue("$name drops the time of the change it records: $before", before.trimEnd().endsWith("="))
+        }
+        // Nobody finds the entry it just made as the newest one, which may be another.
+        val controller = sources.first { it.name == "AssistantController.kt" }.readText()
+        assertTrue(controller.contains("app.claude.removeChange(recorded)"))
+        assertTrue(!controller.contains("history().firstOrNull()?.let { app.claude.removeChange"))
+    }
+
+    @Test
     fun `undoing change after change walks back through the history`() {
         val data = data()
         for (time in 1..4L) data.addChange(change(time))

@@ -26,9 +26,9 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
         var recorded: Long? = null
         if (recordable.isNotEmpty()) {
             val description = recordable.joinToString("; ") { it.describe(activity) }
-            val time = System.currentTimeMillis()
-            app.claude.addChange(ClaudeData.Change(time, description, LayoutJson.encode(app.layouts.layout), settingsSnapshot()))
-            recorded = time
+            recorded = app.claude.addChange(
+                ClaudeData.Change(System.currentTimeMillis(), description, LayoutJson.encode(app.layouts.layout), settingsSnapshot()),
+            )
         }
         var layoutChanged = false
         for (action in actions) {

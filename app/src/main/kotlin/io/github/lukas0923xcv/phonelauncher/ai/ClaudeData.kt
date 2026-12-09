@@ -118,9 +118,18 @@ class ClaudeData internal constructor(
         }.sortedByDescending { it.time }
     }
 
+    /**
+     * Stores the change and returns the time it is kept under. Undo finds an entry by its time, so
+     * a change that comes in the same millisecond as one already kept moves to the next free
+     * millisecond instead of sharing it. Otherwise one Undo would take both away.
+     */
     @Synchronized
-    fun addChange(change: Change) {
-        val kept = (listOf(change) + history()).take(MAX_HISTORY)
+    fun addChange(change: Change): Long {
+        val before = history()
+        var time = change.time
+        while (before.any { it.time == time }) time++
+        val stored = if (time == change.time) change else Change(time, change.description, change.layoutBefore, change.settingsBefore)
+        val kept = (listOf(stored) + before).take(MAX_HISTORY)
         val array = JSONArray()
         for (c in kept) {
             array.put(
@@ -129,6 +138,7 @@ class ClaudeData internal constructor(
             )
         }
         writeArray(historyFile, array)
+        return time
     }
 
     @Synchronized
