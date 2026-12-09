@@ -326,6 +326,60 @@ class ArrangementInvariantTest {
     }
 
     @Test
+    fun `plain entries move an item nobody mentions only from a cell they name or off a page without room`() {
+        var moved = 0
+        var named = 0
+        for (seed in 1..3000) {
+            val random = Random(seed)
+            val world = world(random)
+            val layout = world.layout
+            // Top-level apps and shortcuts and apps from outside, with cells in and out of the grid or none.
+            val names = world.refs.filter { (_, item) -> item !is FolderItem && item !is WidgetItem && !world.parent.containsKey(item) }.keys.toList()
+            if (names.isEmpty()) continue
+            fun coordinate(size: Int): Int? = when (random.nextInt(4)) {
+                0 -> null
+                1 -> random.nextInt(-2, size + 3)
+                else -> random.nextInt(0, size)
+            }
+            fun entries(count: Int, columns: Int, rows: Int) = List(random.nextInt(0, count)) {
+                ArrangementSpec.Entry(ref = names[random.nextInt(names.size)], x = coordinate(columns), y = coordinate(rows))
+            }
+            val spec = ArrangementSpec(
+                List(random.nextInt(0, layout.pageCount + 1)) { entries(8, layout.columns, layout.rows) },
+                entries(4, layout.dockSlots, 1),
+            )
+            val told = describe(world, spec)
+            val mentioned = IdentityHashMap<HomeItem, Boolean>()
+            for (entry in spec.dock + spec.pages.flatten()) world.refs[entry.ref]?.let { mentioned[it] = true }
+            val before = IdentityHashMap<HomeItem, List<Int>>()
+            for (item in layout.items) if (item !is WidgetItem && !mentioned.containsKey(item)) before[item] = placeOf(item)
+            ArrangementBuilder.apply(layout, spec) { world.refs[it] }
+            checkRules(layout, seed)
+            for ((item, place) in before) {
+                if (placeOf(item) == place) continue
+                moved++
+                val inDock = place[0] == Container.DOCK.ordinal
+                val byName = if (inDock) {
+                    spec.dock.any { it.x == place[2] }
+                } else {
+                    spec.pages.getOrNull(place[1]).orEmpty().any { it.x == place[2] && it.y == place[3] }
+                }
+                if (byName) {
+                    named++
+                    continue
+                }
+                val room = if (inDock) {
+                    (0 until layout.dockSlots).count { layout.isRegionFree(Container.DOCK, 0, it, 0, 1, 1) }
+                } else {
+                    freeCells(layout, place[1])
+                }
+                assertEquals("seed $seed: an item nobody mentioned lost a cell nobody named, with room left$told", 0, room)
+            }
+        }
+        assertTrue("only $moved items moved, $named of them from a cell that was named", moved > 200 && named > 100 && moved > named)
+    }
+
+    @Test
     fun `plain entries without a cell land where they landed the first time`() {
         for (seed in 1..600) {
             val random = Random(seed)

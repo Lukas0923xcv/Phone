@@ -394,6 +394,54 @@ class ArrangementRulesTest {
     }
 
     @Test
+    fun `a cell that is taken sends the item past the items nobody mentions`() {
+        val a = onPage("a", 0, 0, 0)
+        val b = onPage("b", 0, 1, 0)
+        val stays = onPage("stays", 0, 2, 0)
+        apply(pages = listOf(listOf(entry("a", x = 1, y = 0), entry("b", x = 1, y = 0))))
+        assertEquals("DESKTOP 0 1,0", place(a))
+        // The free cell next to it on the left is as near as the one on the right, where an item stays.
+        assertEquals("DESKTOP 0 2,0", place(stays))
+        assertEquals(0, b.page)
+        assertEquals(1, Math.abs(b.x - 1) + Math.abs(b.y))
+    }
+
+    @Test
+    fun `a cell outside the grid sends the item to the nearest cell that nothing keeps`() {
+        val stays = onPage("stays", 0, 3, 2)
+        val fresh = app("fresh").also { refs["a1"] = it }
+        apply(pages = listOf(listOf(entry("a1", x = 9, y = 2))))
+        assertEquals("DESKTOP 0 3,2", place(stays))
+        assertEquals(0, fresh.page)
+        assertEquals(1, Math.abs(fresh.x - 3) + Math.abs(fresh.y - 2))
+    }
+
+    @Test
+    fun `a cell under a widget sends the item past the items nobody mentions`() {
+        val widget = WidgetItem(7, "com.w", "com.w.Provider", 0).apply { spanX = 4; spanY = 2 }
+        assertTrue(layout.place(widget, Container.DESKTOP, 0, 0, 0))
+        val stays = onPage("stays", 0, 1, 2)
+        val fresh = app("fresh").also { refs["a1"] = it }
+        apply(pages = listOf(listOf(entry("a1", x = 1, y = 1))))
+        assertEquals("DESKTOP 0 1,2", place(stays))
+        assertEquals(listOf(0, 2), listOf(fresh.page, fresh.y))
+        assertEquals(1, Math.abs(fresh.x - 1))
+    }
+
+    @Test
+    fun `a taken cell on a page full of items nobody mentions still gets the item, and one of them moves on`() {
+        val old = (0 until 20).map { onPage("n$it", 0, it % 4, it / 4) }
+        val first = app("first").also { refs["a1"] = it }
+        val second = app("second").also { refs["a2"] = it }
+        apply(pages = listOf(listOf(entry("a1", x = 2, y = 2), entry("a2", x = 2, y = 2))))
+        assertEquals("DESKTOP 0 2,2", place(first))
+        assertEquals(0, second.page)
+        assertEquals(1, Math.abs(second.x - 2) + Math.abs(second.y - 2))
+        assertEquals(18, old.count { it.page == 0 })
+        assertEquals(22, LayoutRules.check(layout, "full page").size)
+    }
+
+    @Test
     fun `an item named twice is placed once, where it was named first`() {
         val a = onPage("a", 0, 0, 0)
         apply(pages = listOf(listOf(entry("a", x = 3, y = 0)), listOf(entry("a", x = 1, y = 1))), dock = emptyList())

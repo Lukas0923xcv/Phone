@@ -192,7 +192,10 @@ object ArrangementBuilder {
         if (page < HomeLayout.MAX_PAGES) layout.ensurePageCount(page + 1)
         if (x != null && y != null) {
             if (layout.place(item, Container.DESKTOP, page, x, y)) return
-            val near = layout.findFreeCell(Container.DESKTOP, page, item.spanX, item.spanY, x, y)
+            // The named cell is taken or outside the grid. The nearest one it is then: again one
+            // that nothing is about to keep, and one that is only on a page without such a cell.
+            val near = nearestFree(layout, item, page, x, y, kept)
+                ?: layout.findFreeCell(Container.DESKTOP, page, item.spanX, item.spanY, x, y)
             if (near != null && layout.place(item, Container.DESKTOP, page, near.x, near.y)) return
         } else if (page < layout.pageCount) {
             // Without a position the item takes the next free cell in reading order: first one that
@@ -207,6 +210,25 @@ object ArrangementBuilder {
             }
         }
         layout.placeAnywhere(item, page.coerceIn(0, layout.pageCount - 1))
+    }
+
+    private fun nearestFree(layout: HomeLayout, item: HomeItem, page: Int, nearX: Int, nearY: Int, kept: (Int, Int) -> Boolean): Cell? {
+        if (page !in 0 until layout.pageCount) return null
+        var best: Cell? = null
+        var bestDistance = Long.MAX_VALUE
+        for (cy in 0..layout.rows - item.spanY) {
+            for (cx in 0..layout.columns - item.spanX) {
+                if (covers(item, cx, cy, kept)) continue
+                if (!layout.isRegionFree(Container.DESKTOP, page, cx, cy, item.spanX, item.spanY, ignore = item)) continue
+                val dx = (cx - nearX).toLong()
+                val dy = (cy - nearY).toLong()
+                if (dx * dx + dy * dy < bestDistance) {
+                    bestDistance = dx * dx + dy * dy
+                    best = Cell(cx, cy)
+                }
+            }
+        }
+        return best
     }
 
     private fun covers(item: HomeItem, x: Int, y: Int, kept: (Int, Int) -> Boolean): Boolean {
