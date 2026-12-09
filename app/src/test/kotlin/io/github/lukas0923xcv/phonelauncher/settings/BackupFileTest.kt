@@ -73,6 +73,9 @@ class BackupFileTest {
         return layout
     }
 
+    /** The names in an object. Android's own JSON classes have no keySet(), only this iterator. */
+    private fun keysOf(json: JSONObject): Set<String> = json.keys().asSequence().toSet()
+
     // Writing
 
     @Test
@@ -80,8 +83,8 @@ class BackupFileTest {
         val layout = layout()
         val file = JSONObject(BackupFile.write(layout, JSONObject().put("assistant", true)))
         val plain = JSONObject(LayoutJson.encode(layout))
-        assertEquals(plain.keySet() + BackupFile.EXTRAS, file.keySet())
-        for (key in plain.keySet()) assertEquals(key, plain.get(key).toString(), file.get(key).toString())
+        assertEquals(keysOf(plain) + BackupFile.EXTRAS, keysOf(file))
+        for (key in keysOf(plain)) assertEquals(key, plain.get(key).toString(), file.get(key).toString())
         assertEquals(true, file.getJSONObject(BackupFile.EXTRAS).getBoolean("assistant"))
     }
 
@@ -95,7 +98,7 @@ class BackupFileTest {
     @Test
     fun `what is saved next to the arrangement is exactly the rules, the focus times and five switches`() {
         val extras = BackupFile.extras(Switches(), listOf(rule(1)), listOf(focus(2)))
-        assertEquals(setOf("rules", "focus", "assistant", "autoSort", "cleanup", "askClaude", "filter"), extras.keySet())
+        assertEquals(setOf("rules", "focus", "assistant", "autoSort", "cleanup", "askClaude", "filter"), keysOf(extras))
     }
 
     @Test
