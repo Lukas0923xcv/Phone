@@ -236,7 +236,9 @@ class AssistantController(
         // With only the question about the photos there is nothing done yet to report.
         if (actions.all { it === PlannedAction.RequestPhotoAccess }) return
         worker.execute { assistant.note("The user applied the proposal.") }
-        say(activity.getString(R.string.assistant_applied))
+        // The wallpaper is decoded and set in the background, so it is not in place yet.
+        val note = if (actions.any { it is PlannedAction.Wallpaper }) R.string.assistant_applied_wallpaper else R.string.assistant_applied
+        say(activity.getString(note))
         showUndo(chat.undoable != null)
     }
 

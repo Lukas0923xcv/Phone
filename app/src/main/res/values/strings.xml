@@ -143,6 +143,7 @@
     <string name="assistant_nothing">Claude had no answer to that.</string>
     <string name="assistant_strong_model">This one went to the larger model, which costs more.</string>
     <string name="assistant_applied">Done.</string>
+    <string name="assistant_applied_wallpaper">Done. The new wallpaper appears in a moment, and a short message says whether it worked.</string>
     <string name="assistant_undone">Taken back.</string>
     <string name="assistant_no_key">No API key is stored. Add one in the launcher settings under Claude.</string>
     <string name="assistant_no_voice">This phone has no speech input installed</string>

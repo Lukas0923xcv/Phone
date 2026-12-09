@@ -2450,12 +2450,14 @@ def step_claude_wallpaper(d, claude):
     d.tap(panel.apply)
     # A new wallpaper changes the system colours, and Android then builds every open screen anew.
     # The panel has to come back as it was, with the whole chat.
-    d.wait_panel(lambda p: "Done." in p.conversation, "the note 'Done.' after setting the wallpaper")
+    # The wallpaper is set in the background, and the note says so instead of a plain "Done.".
+    later = "The new wallpaper appears in a moment"
+    d.wait_panel(lambda p: later in p.conversation, "the note that the wallpaper appears in a moment")
     time.sleep(8)
-    panel = d.wait_panel(lambda p: "Done." in p.conversation, "the panel with the chat a while after the new wallpaper")
+    panel = d.wait_panel(lambda p: later in p.conversation, "the panel with the chat a while after the new wallpaper")
     rebuilds = d.rebuilds_since(applied_at)
     d.log(f"Android rebuilt the home screen {rebuilds} time(s) after the new wallpaper")
-    for said in (words, "Looking for the photo now", "Here is the green one.", "Done."):
+    for said in (words, "Looking for the photo now", "Here is the green one.", later):
         if said.lower() not in panel.conversation.lower():
             raise Failed(f"after the new wallpaper the chat no longer shows '{said}': {panel.conversation[-300:]}")
     if panel.apply is not None or panel.busy:

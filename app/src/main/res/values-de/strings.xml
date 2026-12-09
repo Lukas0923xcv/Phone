@@ -140,6 +140,7 @@
     <string name="assistant_nothing">Darauf hatte Claude keine Antwort.</string>
     <string name="assistant_strong_model">Diese Anfrage ging an das grössere Modell, das mehr kostet.</string>
     <string name="assistant_applied">Erledigt.</string>
+    <string name="assistant_applied_wallpaper">Erledigt. Der neue Hintergrund erscheint gleich, und eine kurze Meldung sagt, ob es geklappt hat.</string>
     <string name="assistant_undone">Zurückgenommen.</string>
     <string name="assistant_no_key">Es ist kein API-Schlüssel gespeichert. Füge einen in den Launcher-Einstellungen unter Claude hinzu.</string>
     <string name="assistant_no_voice">Auf diesem Telefon ist keine Spracheingabe installiert</string>
