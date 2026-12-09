@@ -15,7 +15,6 @@ import io.github.lukas0923xcv.phonelauncher.ai.ClaudeEndpoint
 import io.github.lukas0923xcv.phonelauncher.launcherApp
 import org.json.JSONArray
 import java.lang.ref.WeakReference
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -178,8 +177,11 @@ class CleanupService : NotificationListenerService() {
         private var current: WeakReference<CleanupService>? = null
         private val budget = AskBudget(MAX_ASKED_PER_HOUR)
 
-        /** Tap targets of cleaned-up notifications, for as long as this process lives. */
-        val intents = ConcurrentHashMap<String, PendingIntent>()
+        /**
+         * Tap targets of cleaned-up notifications, for as long as this process lives. As many as
+         * the list of removed notifications holds, so every one listed there keeps its own.
+         */
+        val intents = RecentMap<PendingIntent>(ClaudeData.MAX_CLEANED)
 
         val isConnected: Boolean get() = current?.get() != null
 
