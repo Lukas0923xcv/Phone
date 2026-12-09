@@ -22,7 +22,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
 
     /** Runs the actions. Returns the time of the history entry it made, or null when nothing can be undone. */
     fun run(actions: List<PlannedAction>): Long? {
-        val recordable = actions.filter { it.changesState() }
+        val recordable = actions.filter { ActionRules.isRecorded(it) }
         var recorded: Long? = null
         if (recordable.isNotEmpty()) {
             val description = recordable.joinToString("; ") { it.describe(activity) }
@@ -55,7 +55,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
                                 action.label?.let { putExtra(AlarmClock.EXTRA_MESSAGE, it) }
                                 // Calendar numbers Sunday 1 and Monday 2.
                                 if (action.days.isNotEmpty()) putIntegerArrayListExtra(
-                                    AlarmClock.EXTRA_DAYS, ArrayList(action.days.map { it % 7 + 1 }),
+                                    AlarmClock.EXTRA_DAYS, ActionRules.calendarDays(action.days),
                                 )
                             },
                     )
@@ -78,7 +78,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
                     is PlannedAction.SetAutoSort -> app.prefs.autoSort = action.on
                     PlannedAction.UndoLast -> {
                         // The record made above for this very run is not what the user wants undone.
-                        app.claude.history().firstOrNull { it.time != recorded }?.let { undo(it) }
+                        ActionRules.changeToUndo(app.claude.history(), recorded)?.let { undo(it) }
                         layoutChanged = true
                     }
                 }
@@ -106,12 +106,6 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
         onLayoutChanged()
     }
 
-    private fun PlannedAction.changesState(): Boolean = when (this) {
-        is PlannedAction.Launch, is PlannedAction.OpenSettings, is PlannedAction.Timer, is PlannedAction.Alarm,
-        is PlannedAction.Wallpaper, PlannedAction.RequestPhotoAccess, PlannedAction.UndoLast -> false
-        else -> true
-    }
-
     private fun arrange(action: PlannedAction.Arrange) {
         val layout = app.layouts.layout
         // Claude saw a copy of the arrangement. Its items are found again here by id.
@@ -133,11 +127,7 @@ class ActionRunner(private val activity: Activity, private val app: LauncherApp,
     private fun changeSettings(action: PlannedAction.ChangeSettings) = SettingsRecord.apply(action, app.layouts.layout, app.prefs)
 
     private fun setWallpaper(action: PlannedAction.Wallpaper) {
-        val which = when (action.target) {
-            "lock" -> WallpaperManager.FLAG_LOCK
-            "both" -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
-            else -> WallpaperManager.FLAG_SYSTEM
-        }
+        val which = ActionRules.wallpaperScreens(action.target)
         val context = activity.applicationContext
         // Decoding and scaling a large photo takes a moment. The home screen stays responsive meanwhile.
         Thread {
