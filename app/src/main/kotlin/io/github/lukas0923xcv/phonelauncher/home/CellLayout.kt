@@ -7,7 +7,6 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
 import android.view.ViewGroup
-import io.github.lukas0923xcv.phonelauncher.model.Cell
 import io.github.lukas0923xcv.phonelauncher.ui.dp
 
 /** A fixed grid. Children say which cell they start in and how many cells they span. */
@@ -95,13 +94,8 @@ class CellLayout(context: Context) : ViewGroup(context) {
         out.set(left, top, left + spanX * cellWidth, top + spanY * cellHeight)
     }
 
-    /** The cell under a point, clamped to the grid. */
-    fun cellAt(x: Float, y: Float): Cell =
-        GridMath.cellAt(x, y, paddingLeft, paddingTop, cellWidth, cellHeight, columns, rows)
-
-    /** The top-left cell of the region whose centre is closest to a point. */
-    fun regionAround(centerX: Float, centerY: Float, spanX: Int, spanY: Int): Cell =
-        GridMath.regionAround(centerX, centerY, spanX, spanY, paddingLeft, paddingTop, cellWidth, cellHeight, columns, rows)
+    /** Padding, cell size and cell count, for [DropMath]. */
+    internal fun shape(): GridShape = GridShape(paddingLeft, paddingTop, cellWidth, cellHeight, columns, rows)
 
     fun setHighlight(mode: Highlight, cellX: Int = 0, cellY: Int = 0, spanX: Int = 1, spanY: Int = 1) {
         val rect = Rect()

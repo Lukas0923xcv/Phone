@@ -5,16 +5,12 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Point
-import android.graphics.Rect
 import android.view.DragEvent
 import android.view.View
 import io.github.lukas0923xcv.phonelauncher.R
-import io.github.lukas0923xcv.phonelauncher.model.AppItem
 import io.github.lukas0923xcv.phonelauncher.model.Container
-import io.github.lukas0923xcv.phonelauncher.model.FolderItem
 import io.github.lukas0923xcv.phonelauncher.model.HomeItem
 import io.github.lukas0923xcv.phonelauncher.model.HomeLayout
-import io.github.lukas0923xcv.phonelauncher.model.ShortcutItem
 import io.github.lukas0923xcv.phonelauncher.model.WidgetItem
 import io.github.lukas0923xcv.phonelauncher.ui.dp
 import kotlin.math.hypot
@@ -59,19 +55,6 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
         fun showMessage(textRes: Int)
     }
 
-    private sealed class Target {
-        object None : Target()
-
-        /** Over a page or dock that has no room left. */
-        object Full : Target()
-
-        object Bar : Target()
-
-        class Place(val container: Container, val page: Int, val x: Int, val y: Int, val spanX: Int, val spanY: Int) : Target()
-
-        class Folder(val container: Container, val page: Int, val occupant: HomeItem) : Target()
-    }
-
     var payload: DragPayload? = null
         private set
 
@@ -82,12 +65,11 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
     private var moved = false
     private var startX = 0f
     private var startY = 0f
-    private var pendingDrop: Target? = null
+    private var pendingDrop: DropTarget? = null
     private var highlighted: CellLayout? = null
     private var edge = 0
     private val moveSlop = layer.dp(14)
     private val edgeWidth = layer.dp(28)
-    private val rect = Rect()
     private val point = FloatArray(2)
     private val inverse = Matrix()
     private val flip = Runnable { flipPage() }
@@ -127,14 +109,14 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
             }
             DragEvent.ACTION_DRAG_LOCATION -> if (accepted) onMove(current, event.x, event.y)
             DragEvent.ACTION_DRAG_EXITED -> if (accepted) {
-                show(Target.None)
+                show(DropTarget.None)
                 stopFlipping()
             }
             DragEvent.ACTION_DROP -> {
                 if (!accepted) return false
-                val target = if (moved) targetAt(current, event.x, event.y) else Target.None
+                val target = if (moved) targetAt(current, event.x, event.y) else DropTarget.None
                 pendingDrop = target
-                return target is Target.Place || target is Target.Folder || target is Target.Bar
+                return target is DropTarget.Place || target is DropTarget.Folder || target is DropTarget.Bar
             }
             DragEvent.ACTION_DRAG_ENDED -> if (accepted) finish(current)
         }
@@ -155,7 +137,7 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
 
     private fun finish(current: DragPayload) {
         stopFlipping()
-        show(Target.None)
+        show(DropTarget.None)
         host.dropBar.hide()
         val drop = pendingDrop
         payload = null
@@ -163,44 +145,24 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
         accepted = false
         current.source.alpha = 1f
         val changed = drop != null && apply(current, drop)
-        if (drop === Target.Full) host.showMessage(R.string.no_room_here)
+        if (drop === DropTarget.Full) host.showMessage(R.string.no_room_here)
         host.onDragFinished(changed, moved)
     }
 
-    private fun apply(current: DragPayload, target: Target): Boolean {
-        val layout = host.layout
-        val item = current.item
-        return when (target) {
-            is Target.Bar -> {
-                if (current.isNew) return false
-                host.removeFromHome(item)
-                true
-            }
-            is Target.Place -> layout.place(item, target.container, target.page, target.x, target.y)
-            is Target.Folder -> {
-                val occupant = target.occupant
-                when {
-                    layout.items.none { it === occupant } -> false
-                    occupant is FolderItem -> layout.addToFolder(occupant, item)
-                    else -> layout.createFolder(occupant, item, "") != null
-                }
-            }
-            else -> false
-        }
-    }
+    private fun apply(current: DragPayload, target: DropTarget): Boolean =
+        DropMath.apply(host.layout, current.item, current.isNew, target) { host.removeFromHome(it) }
 
     // Finding the place under the finger
 
-    private fun targetAt(current: DragPayload, x: Float, y: Float): Target {
-        if (host.dropBar.isOver(y)) return Target.Bar
+    private fun targetAt(current: DragPayload, x: Float, y: Float): DropTarget {
+        if (host.dropBar.isOver(y)) return DropTarget.Bar
         val workspace = host.workspace
         val hotseat = host.hotseat
-        val dockStart = (workspace.bottom + hotseat.top) / 2
-        if (y >= dockStart) {
-            if (current.item is WidgetItem) return Target.None
+        if (DropMath.isOverDock(y, workspace.bottom, hotseat.top)) {
+            if (current.item is WidgetItem) return DropTarget.None
             return cellTarget(current, Container.DOCK, 0, hotseat, x - hotseat.left, y - hotseat.top)
         }
-        val page = workspace.currentPageView() ?: return Target.None
+        val page = workspace.currentPageView() ?: return DropTarget.None
         // The pages are drawn smaller while something is dragged, so the point is taken back
         // through that scaling before the grid is asked which cell it is in.
         point[0] = x - workspace.left
@@ -212,46 +174,24 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
 
     private fun cellTarget(
         current: DragPayload, container: Container, pageIndex: Int, cells: CellLayout, x: Float, y: Float,
-    ): Target {
-        val layout = host.layout
-        val item = current.item
-        val cell = cells.cellAt(x, y)
-        val occupant = layout.itemAt(container, pageIndex, cell.x, cell.y)
-        if (occupant != null && occupant !== item && canCombine(item, occupant)) {
-            // Only the middle of an icon means "into a folder". Its rim means "next to it".
-            cells.regionRect(occupant.x, occupant.y, 1, 1, rect)
-            if (GridMath.inMiddle(x, y, rect.left, rect.top, rect.right, rect.bottom)) {
-                return Target.Folder(container, pageIndex, occupant)
-            }
-        }
-        val spanX = if (container == Container.DOCK) 1 else item.spanX.coerceIn(1, layout.columns)
-        val spanY = if (container == Container.DOCK) 1 else item.spanY.coerceIn(1, layout.rows)
-        val around = cells.regionAround(x, y, spanX, spanY)
-        val free = layout.findFreeCell(container, pageIndex, spanX, spanY, around.x, around.y, ignore = item)
-            ?: return Target.Full
-        return Target.Place(container, pageIndex, free.x, free.y, spanX, spanY)
-    }
+    ): DropTarget = DropMath.targetOnGrid(host.layout, current.item, container, pageIndex, cells.shape(), x, y)
 
-    private fun canCombine(dragged: HomeItem, occupant: HomeItem): Boolean =
-        (dragged is AppItem || dragged is ShortcutItem) &&
-            (occupant is AppItem || occupant is ShortcutItem || occupant is FolderItem)
-
-    private fun show(target: Target) {
+    private fun show(target: DropTarget) {
         val cells = when (target) {
-            is Target.Place -> cellsOf(target.container, target.page)
-            is Target.Folder -> cellsOf(target.container, target.page)
+            is DropTarget.Place -> cellsOf(target.container, target.page)
+            is DropTarget.Folder -> cellsOf(target.container, target.page)
             else -> null
         }
         if (highlighted !== cells) highlighted?.setHighlight(CellLayout.Highlight.NONE)
         highlighted = cells
         when (target) {
-            is Target.Place ->
+            is DropTarget.Place ->
                 cells?.setHighlight(CellLayout.Highlight.PLACE, target.x, target.y, target.spanX, target.spanY)
-            is Target.Folder ->
+            is DropTarget.Folder ->
                 cells?.setHighlight(CellLayout.Highlight.FOLDER, target.occupant.x, target.occupant.y, 1, 1)
             else -> {}
         }
-        host.dropBar.active = target === Target.Bar
+        host.dropBar.active = target === DropTarget.Bar
     }
 
     private fun cellsOf(container: Container, page: Int): CellLayout? {
@@ -264,13 +204,7 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
 
     private fun updateEdge(x: Float, y: Float) {
         val workspace = host.workspace
-        val overPages = y >= workspace.top && y < workspace.bottom
-        val next = when {
-            !overPages -> 0
-            x < edgeWidth -> -1
-            x > layer.width - edgeWidth -> 1
-            else -> 0
-        }
+        val next = DropMath.edge(x, y, workspace.top, workspace.bottom, layer.width, edgeWidth)
         if (next == edge) return
         layer.removeCallbacks(flip)
         edge = next
@@ -290,11 +224,9 @@ class DragController(private val layer: DragLayer, private val host: Host) : Vie
         if (target < 0) return
         if (target >= workspace.pageCount) {
             // A new page only makes sense when the last one holds something besides the dragged item.
-            val layout = host.layout
-            val lastPageUsed = layout.itemsOn(Container.DESKTOP, layout.pageCount - 1).any { it !== current.item }
-            if (!lastPageUsed || !host.addPageForDrag()) return
+            if (!DropMath.lastPageHoldsOthers(host.layout, current.item) || !host.addPageForDrag()) return
         }
-        show(Target.None)
+        show(DropTarget.None)
         workspace.snapToPage(target)
         layer.postDelayed(flip, NEXT_FLIP_MILLIS)
     }
