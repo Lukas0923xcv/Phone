@@ -43,11 +43,14 @@ class IconCache(context: Context) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
-    /** Callbacks waiting for an icon that is being rendered. */
-    private val waiting = HashMap<String, ArrayList<(Bitmap) -> Unit>>()
-
-    /** Icons that are being rendered for an app that was updated in the meantime. */
-    private val outdated = HashSet<String>()
+    /** The icons that are being rendered, and who waits for them. */
+    private val queue = RenderQueue<Bitmap>(
+        worker = { job -> workers.execute { job() } },
+        main = { job -> main.post { job() } },
+        stamp = { generation },
+        keep = { key, bitmap -> cache.put(key, bitmap) },
+        fallback = { placeholder() },
+    )
 
     /** Goes up on every [clear]. An icon rendered with old settings is rendered again and not handed out. */
     @Volatile
@@ -105,9 +108,7 @@ class IconCache(context: Context) {
         for (key in cache.snapshot().keys) {
             if (ofPackage(key)) cache.remove(key)
         }
-        for (key in waiting.keys) {
-            if (ofPackage(key)) outdated.add(key)
-        }
+        queue.markOutdated(ofPackage)
     }
 
     fun cachedApp(entry: AppEntry): Bitmap? = cache.get(entry.key)
@@ -142,37 +143,11 @@ class IconCache(context: Context) {
     }
 
     private fun enqueue(key: String, onReady: (Bitmap) -> Unit, render: (size: Int) -> Bitmap?) {
-        val queue = waiting[key]
-        if (queue != null) {
-            queue.add(onReady)
-            return
-        }
-        waiting[key] = arrayListOf(onReady)
-        start(key, render)
-    }
-
-    private fun start(key: String, render: (size: Int) -> Bitmap?) {
-        val startedIn = generation
-        val size = iconSizePx
-        workers.execute {
-            val bitmap = try {
-                render(size)
-            } catch (e: Throwable) {
-                null
-            }
-            main.post {
-                val appUpdated = outdated.remove(key)
-                if (startedIn != generation || appUpdated) {
-                    // The icon size, the icon pack or the app itself changed while this icon was
-                    // rendered. Callbacks may have joined since, and all of them get the new one.
-                    start(key, render)
-                    return@post
-                }
-                val callbacks = waiting.remove(key) ?: return@post
-                val result = bitmap ?: placeholder()
-                if (bitmap != null) cache.put(key, bitmap)
-                for (callback in callbacks) callback(result)
-            }
+        queue.request(key, onReady) {
+            // Read anew for every rendering: the icon size may be what changed.
+            val size = iconSizePx
+            val job: () -> Bitmap? = { render(size) }
+            job
         }
     }
 
