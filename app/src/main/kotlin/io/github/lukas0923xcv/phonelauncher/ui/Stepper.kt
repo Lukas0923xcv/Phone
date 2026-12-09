@@ -16,7 +16,7 @@ fun stepperRow(
     step: Int = 1,
     onChange: (Int) -> Unit,
 ): LinearLayout {
-    var value = initial.coerceIn(min, max)
+    var value = StepMath.start(initial, min, max)
     val row = LinearLayout(context)
     row.orientation = LinearLayout.HORIZONTAL
     row.gravity = Gravity.CENTER_VERTICAL
@@ -44,7 +44,7 @@ fun stepperRow(
     minus.contentDescription = "$label −"
     minus.setOnClickListener {
         if (value > min) {
-            value = (value - step).coerceAtLeast(min)
+            value = StepMath.down(value, step, min)
             update()
             onChange(value)
         }
@@ -54,7 +54,7 @@ fun stepperRow(
     plus.contentDescription = "$label +"
     plus.setOnClickListener {
         if (value < max) {
-            value = (value + step).coerceAtMost(max)
+            value = StepMath.up(value, step, max)
             update()
             onChange(value)
         }
