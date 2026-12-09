@@ -233,15 +233,22 @@ def photo_cells(nodes, width):
     about square, at most about half the screen wide, and called a photo or drawn as a picture.
     """
     cells = []
+    bare = []
     for node in nodes:
         if not in_picker(node):
             continue
         w, h = node.box[2] - node.box[0], node.box[3] - node.box[1]
         if w < 60 or h < 60 or w > width * 0.6 or not 0.7 <= w / h <= 1.43:
             continue
-        words = f"{node.desc} {node.text}".lower()
+        words = f"{node.desc} {node.text}".lower().strip()
         if "photo" in words or "image" in words or node.cls.endswith("ImageView"):
             cells.append(node)
+        elif not words and node.clickable and w >= width * 0.2:
+            bare.append(node)
+    # A tile without words that can be tapped counts where no photo lies on it. On Android 13 and 14
+    # the test picture was one, in the place of the newest photo, perhaps while its preview was made.
+    # A wrapper around a photo with words does not count, or it would hide the words.
+    cells += [b for b in bare if not any(b.contains(c.center()) or c.contains(b.center()) for c in cells)]
     # A photo described by a parent and drawn by its child counts once: the outer one is tapped.
     outer = [c for c in cells if not any(o is not c and o.contains(c.center()) and o.box != c.box
                                          and (o.box[2] - o.box[0]) >= (c.box[2] - c.box[0]) for o in cells)]
@@ -383,6 +390,8 @@ class Device:
         self.drag_repeats = 0
         # Swipes on a notification that left it where it was.
         self.swipe_repeats = 0
+        # Enter keys that did not send while Claude was busy and had to be pressed again.
+        self.enter_repeats = 0
         self.log_lines = []
         # How often Android has reported each app as not responding.
         self.not_responding = {}
@@ -1112,7 +1121,20 @@ class Device:
         if new_chat:
             self.tap(panel.new_chat)
             panel = self.wait_panel(lambda p: p.conversation == "" and not p.busy, "an empty conversation after 'New chat'")
+            panel = self.clear_input(panel)
         return panel
+
+    def clear_input(self, panel):
+        """Deletes words an earlier step left in the input field. The field keeps them through New chat,
+        as it should, and the next request would otherwise start with them."""
+        if not panel.typed:
+            return panel
+        self.log(f"words left in the input field: {panel.typed!r}; deleting them")
+        self.tap(panel.input)
+        time.sleep(0.4)
+        self.sh("input keyevent KEYCODE_MOVE_END")
+        self.sh("input keyevent " + " ".join(["KEYCODE_DEL"] * (len(panel.typed) + 2)))
+        return self.wait_panel(lambda p: p.typed == "", "an empty input field")
 
     def type_text(self, words):
         # The shell's input command takes %s for a space.
@@ -1120,7 +1142,7 @@ class Device:
 
     def ask(self, words, by="button"):
         """Types a request into the open panel and sends it, with the Send button or the Enter key."""
-        panel = self.wait_panel(lambda p: True, "the Claude panel")
+        panel = self.clear_input(self.wait_panel(lambda p: True, "the Claude panel"))
         self.tap(panel.input)
         time.sleep(0.4)
         self.type_text(words)
@@ -2312,9 +2334,26 @@ def step_claude_typing(d, claude):
     d.sh("input keyevent KEYCODE_DEL")
     panel = d.wait_panel(lambda p: p.typed.lower() == "test", "the delete key right after sending, without a tap on the field")
     d.shot("claude-typing-while-busy")
+    pressed = d.clock()
     d.sh("input keyevent KEYCODE_ENTER")
-    panel = d.wait_panel(lambda p: p.typed == "" and "test" in p.conversation.lower().split("help", 1)[-1],
-                         "the second request in the conversation")
+
+    def second_request(p):
+        return p.typed == "" and "test" in p.conversation.lower().split("help", 1)[-1]
+    try:
+        panel = d.wait_panel(second_request, "the second request in the conversation", timeout=12)
+    except Failed:
+        # Once on Android 16 the Enter key went nowhere and the word stayed in the field. Pressed once
+        # more, and counted: a second time in one run fails the step, and the summary names it.
+        d.enter_repeats += 1
+        d.log(f"the Enter key did not send while Claude was busy; the field holds {d.panel().typed!r}. "
+              f"Pressing it once more (repeat {d.enter_repeats} of this run)")
+        d.shot("claude-enter-lost")
+        for line in d.log_since(pressed, r"InputMethod|ImeTracker|LatinIME|Keyboard|PhoneLauncher|KEYCODE_ENTER", limit=25):
+            d.log("device log: " + line)
+        if d.enter_repeats > 1:
+            raise Failed("the Enter key did not send while Claude was busy, for the second time in this run")
+        d.sh("input keyevent KEYCODE_ENTER")
+        panel = d.wait_panel(second_request, "the second request in the conversation after a second Enter")
     still_busy = panel.busy and len(fake.chats) == 1
     if not still_busy:
         d.log("the first answer came before the second request was sent, so the waiting line was not tried")
@@ -2550,6 +2589,10 @@ def pick_photo(d, wanted=None):
     if chosen is None:
         if wanted is not None:
             d.log(f"no photo is described with {' or '.join(wanted)}, so the first one is taken")
+            top = min(c.box[1] for c in cells)
+            near = [n for n in nodes if in_picker(n) and n.box[3] > top - 200][:30]
+            d.log("the picker around its photos: " + "; ".join(
+                f"{n.cls.rsplit('.', 1)[-1]} '{(n.desc or n.text)[:40]}' {n.box}{' clickable' if n.clickable else ''}" for n in near))
         chosen = cells[0]
     d.shot("photo-picker")
     d.tap(chosen)
@@ -3323,12 +3366,14 @@ def main():
     not_run = [name for name, _, _ in steps[len(results):]]
     for name in not_run:
         summary.append(f"NOT RUN  {name}")
-    if d.drag_repeats or d.swipe_repeats:
+    if d.drag_repeats or d.swipe_repeats or d.enter_repeats:
         summary.append("")
     if d.drag_repeats:
         summary.append(f"{d.drag_repeats} drag(s) had to be done again because the long press came late")
     if d.swipe_repeats:
         summary.append(f"{d.swipe_repeats} swipe(s) on a notification left it where it was and had to be done again")
+    if d.enter_repeats:
+        summary.append(f"{d.enter_repeats} Enter key(s) did not send while Claude was busy and had to be pressed again")
     text = "\n".join(summary)
     print("\n===== SUMMARY =====\n" + text, flush=True)
     with open(os.path.join(out_dir, "summary.txt"), "w") as handle:

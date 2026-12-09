@@ -1151,6 +1151,8 @@ class MadeUpLauncher(smoke.Device):
             return self.hour + "\n"
         elif command.startswith("input text '"):
             self.typed += command[len("input text '"):-1].replace("%s", " ")
+        elif command.startswith("input keyevent KEYCODE_DEL"):
+            self.typed = self.typed[:max(0, len(self.typed) - command.count("KEYCODE_DEL"))]
         return ""
 
     def tap(self, target):
@@ -1336,6 +1338,18 @@ try:
 except smoke.Failed as error:
     assert "still the new app moved what was there" in str(error) and "Maps" in str(error), str(error)
 
+# A failed step left a word in the input field, which keeps it through New chat. Run 48255362785
+# on Android 16 lost seven steps to that. The next step deletes it first and says so.
+phone = MadeUpLauncher()
+phone.typed = "Test"
+smoke.step_claude_request(phone, phone)
+assert any("words left in the input field: 'Test'" in e for e in phone.events), phone.events
+assert phone.typed == "" and phone.lines[-2:] == ["Done.", "Taken back."], (phone.typed, phone.lines)
+assert not any("Test" in line for line in phone.lines), phone.lines
+phone = MadeUpLauncher()
+smoke.step_claude_request(phone, phone)
+assert not any("words left" in e for e in phone.events), phone.events
+
 # Reading the launcher's description of the phone.
 told = MadeUpLauncher()
 told.items.append({"name": "Pair", "children": ["Calendar", "Camera"], "cell": (0, 0)})
@@ -1467,6 +1481,22 @@ assert wanted.taps == [(539, 1586)], wanted.taps
 assert any("Jun 20, 2026" in e and "Jun 12, 2026" in e for e in wanted.events), wanted.events
 assert not any("so the first one is taken" in e for e in wanted.events), wanted.events
 
+# A tile without words in the place of the newest photo, as the picture's preview is still made:
+# taken when no photo names the day, and the log shows what the picker held around the photos.
+bare_first = grid(MEDIA, dated[:1] + dated[2:])
+bare_first.extend(screen_of(n("android.widget.FrameLayout", "[0,1409][355,1764]", pkg=MEDIA, clickable="true")))
+cells = smoke.photo_cells(bare_first, 1080)
+assert [c.box for c in cells][:2] == [(0, 1409, 355, 1764), (362, 1409, 717, 1764)], [c.box for c in cells]
+# A wrapper without words around a photo with words does not hide those words.
+wrapped = screen_of(n("android.widget.FrameLayout", "[0,1000][1080,2400]", pkg=MEDIA, children=
+    n("android.widget.FrameLayout", "[0,1405][359,1768]", pkg=MEDIA, clickable="true", children=
+      n("android.widget.FrameLayout", "[2,1409][357,1764]", pkg=MEDIA, desc=dated[1], clickable="true"))))
+assert [c.desc for c in smoke.photo_cells(wrapped, 1080)] == [dated[1]], [c.desc for c in smoke.photo_cells(wrapped, 1080)]
+# Small parts without words (a check mark, a profile button) are no photos.
+small = screen_of(n("android.widget.FrameLayout", "[0,1000][1080,2400]", pkg=MEDIA, children=
+    n("android.view.View", "[940,1020][1060,1140]", pkg=MEDIA, clickable="true")))
+assert smoke.photo_cells(small, 1080) == []
+
 # The newer picker writes the day first.
 newer = Picker(grid(NEW, ["Photo, 12 Jun 2026", "Photo, 11 Jun 2026", "Photo, 20 Jun 2026"]))
 smoke.pick_photo(newer, smoke.PICTURE_LABELS)
@@ -1507,6 +1537,12 @@ try:
     waited = smoke.time.time() - started
     assert 15 <= waited <= 20, waited
     assert any("so the first one is taken" in e for e in missing.events), missing.events
+    assert any(e.startswith("the picker around its photos: ") and "Jun 12" in e for e in missing.events), missing.events
+
+    # The same with the tile without words: that one is tapped.
+    bare = Picker(bare_first)
+    smoke.pick_photo(bare, smoke.PICTURE_LABELS)
+    assert bare.taps == [(177, 1586)], bare.taps
 finally:
     smoke.time = real_time
 
