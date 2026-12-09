@@ -659,9 +659,11 @@ class HomeActivity :
     }
 
     private fun bindFolderPreview(view: IconView, folder: FolderItem) {
-        val slots = arrayOfNulls<Bitmap>(minOf(4, folder.children.size))
+        // What a focus time hides is not in the small picture of the folder either.
+        val shown = FocusHide.shownIn(folder, hiddenByFocus)
+        val slots = arrayOfNulls<Bitmap>(minOf(4, shown.size))
         view.folderIcons = emptyList()
-        folder.children.take(4).forEachIndexed { index, child ->
+        shown.take(4).forEachIndexed { index, child ->
             val deliver: (Bitmap) -> Unit = { bitmap ->
                 slots[index] = bitmap
                 view.folderIcons = slots.filterNotNull()
@@ -933,7 +935,13 @@ class HomeActivity :
 
     private fun openFolder(folder: FolderItem) {
         itemPopup.dismiss()
-        folderPopup.open(folder, panelStyle) { child ->
+        val shown = FocusHide.shownIn(folder, hiddenByFocus)
+        if (shown.isEmpty()) {
+            // A focus time began that hides all of it while it was open.
+            folderPopup.close()
+            return
+        }
+        folderPopup.open(folder, shown, panelStyle) { child ->
             iconViewFor(child, panelStyle)
         }
     }
@@ -1072,8 +1080,7 @@ class HomeActivity :
         }
     }
 
-    private fun isHiddenByFocus(item: HomeItem): Boolean =
-        hiddenByFocus.isNotEmpty() && item is AppItem && item.packageName in hiddenByFocus
+    private fun isHiddenByFocus(item: HomeItem): Boolean = FocusHide.hides(item, hiddenByFocus)
 
     private fun takeAppList() {
         if (app.layouts.isFresh) fillDockOnFirstRun()

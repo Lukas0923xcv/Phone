@@ -65,12 +65,12 @@ class FolderPopup(context: Context) : FrameLayout(context) {
         addView(card, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
     }
 
-    /** Opens [folder]. [makeIcon] builds the view for one of its apps. */
-    fun open(folder: FolderItem, style: IconStyle, makeIcon: (HomeItem) -> IconView) {
+    /** Opens [folder] showing [children], which leaves out what a focus time hides. [makeIcon] builds the view for one of them. */
+    fun open(folder: FolderItem, children: List<HomeItem>, style: IconStyle, makeIcon: (HomeItem) -> IconView) {
         this.folder = folder
         title.text = folder.title.ifEmpty { context.getString(R.string.folder) }
 
-        val count = folder.children.size
+        val count = children.size
         val columns = when {
             count <= 4 -> 2
             count <= 9 -> 3
@@ -83,7 +83,7 @@ class FolderPopup(context: Context) : FrameLayout(context) {
         grid.removeAllViews()
         grid.setGrid(columns, rows.coerceAtLeast(1))
         grid.fixedCellHeight = cellHeight
-        folder.children.forEachIndexed { index, child ->
+        children.forEachIndexed { index, child ->
             val view = makeIcon(child)
             view.setOnClickListener { host?.onFolderItemClicked(child, view) }
             view.setOnLongClickListener {
