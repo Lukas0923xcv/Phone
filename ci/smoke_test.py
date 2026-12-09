@@ -233,26 +233,36 @@ def photo_cells(nodes, width):
     about square, at most about half the screen wide, and called a photo or drawn as a picture.
     """
     cells = []
-    bare = []
     for node in nodes:
         if not in_picker(node):
             continue
         w, h = node.box[2] - node.box[0], node.box[3] - node.box[1]
         if w < 60 or h < 60 or w > width * 0.6 or not 0.7 <= w / h <= 1.43:
             continue
-        words = f"{node.desc} {node.text}".lower().strip()
+        words = f"{node.desc} {node.text}".lower()
         if "photo" in words or "image" in words or node.cls.endswith("ImageView"):
             cells.append(node)
-        elif not words and node.clickable and w >= width * 0.2:
-            bare.append(node)
-    # A tile without words that can be tapped counts where no photo lies on it. On Android 13 and 14
-    # the test picture was one, in the place of the newest photo, perhaps while its preview was made.
-    # A wrapper around a photo with words does not count, or it would hide the words.
-    cells += [b for b in bare if not any(b.contains(c.center()) or c.contains(b.center()) for c in cells)]
     # A photo described by a parent and drawn by its child counts once: the outer one is tapped.
-    outer = [c for c in cells if not any(o is not c and o.contains(c.center()) and o.box != c.box
-                                         and (o.box[2] - o.box[0]) >= (c.box[2] - c.box[0]) for o in cells)]
-    return sorted(outer, key=lambda n: (n.box[1], n.box[0]))
+    # On Android 13 and 14 the picture of the newest photo is one pixel shorter than its tile, so
+    # "outer" means a box that holds the other one whole, and of two equal boxes the one with words.
+    def holds(outer, inner):
+        return (outer.box[0] <= inner.box[0] and outer.box[1] <= inner.box[1]
+                and outer.box[2] >= inner.box[2] and outer.box[3] >= inner.box[3])
+
+    def area(node):
+        return (node.box[2] - node.box[0]) * (node.box[3] - node.box[1])
+
+    kept = []
+    for cell in sorted(cells, key=lambda c: (-area(c), not (c.desc or c.text))):
+        if not any(holds(k, cell) for k in kept):
+            kept.append(cell)
+    return sorted(kept, key=lambda n: (n.box[1], n.box[0]))
+
+
+def described(cell, nodes):
+    """The words of a photo of the picker: its own and those of everything drawn inside it."""
+    inside = [n for n in nodes if in_picker(n) and cell.contains(n.center())]
+    return " ".join(f"{n.desc} {n.text}" for n in [cell] + inside)
 
 
 def write_png(path, width, height, colour):
@@ -2556,9 +2566,9 @@ def step_claude_wallpaper(d, claude):
 def pick_photo(d, wanted=None):
     """Taps a photo in Android's photo picker, and its button to confirm where there is one.
 
-    With `wanted`, the photo whose description holds one of those words (a date in the forms the
-    pickers use, as they describe each photo by the day it was taken). The picker's order is not trusted for that: on Android 13
-    and 14 a picture dated "now" did not come first. Without a match, the first photo of the grid.
+    With `wanted`, the photo whose description holds one of those words: a date in the forms the
+    pickers use, as they describe each photo by the day it was taken. Without a match after a
+    while, the first photo of the grid, and the log shows what the picker held.
     """
     nodes = []
     deadline = time.time() + 40
@@ -2572,7 +2582,7 @@ def pick_photo(d, wanted=None):
         if cells and wanted is None:
             break
         if cells:
-            chosen = next((c for c in cells if any(w.lower() in f"{c.desc} {c.text}".lower() for w in wanted)), None)
+            chosen = next((c for c in cells if any(w.lower() in described(c, nodes).lower() for w in wanted)), None)
             if chosen is not None:
                 break
             # The picker may still be taking in the newest picture. It gets a while to show it.
@@ -2620,8 +2630,8 @@ def step_claude_picture(d, claude):
     path = os.path.join(d.out_dir, name)
     # Larger than Claude reads, so the launcher has to scale it down: 2000 x 3000 pixels.
     write_png(path, 2000, 3000, orange)
-    # A fixed day after the three photos of the wallpaper step. "Now" depends on the emulator's
-    # clock, and on Android 13 and 14 a picture dated now came after them in the picker.
+    # A fixed day after the three photos of the wallpaper step, so it is the newest of them, and
+    # a day the step can look for in the picker's descriptions of its photos.
     stamp = calendar.timegm(time.strptime(PICTURE_DAY + " 12:00", "%Y-%m-%d %H:%M"))
     os.utime(path, (stamp, stamp))
     d.adb("push", path, f"/sdcard/Pictures/{name}")

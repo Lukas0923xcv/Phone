@@ -1481,21 +1481,42 @@ assert wanted.taps == [(539, 1586)], wanted.taps
 assert any("Jun 20, 2026" in e and "Jun 12, 2026" in e for e in wanted.events), wanted.events
 assert not any("so the first one is taken" in e for e in wanted.events), wanted.events
 
-# A tile without words in the place of the newest photo, as the picture's preview is still made:
-# taken when no photo names the day, and the log shows what the picker held around the photos.
-bare_first = grid(MEDIA, dated[:1] + dated[2:])
-bare_first.extend(screen_of(n("android.widget.FrameLayout", "[0,1409][355,1764]", pkg=MEDIA, clickable="true")))
-cells = smoke.photo_cells(bare_first, 1080)
-assert [c.box for c in cells][:2] == [(0, 1409, 355, 1764), (362, 1409, 717, 1764)], [c.box for c in cells]
-# A wrapper without words around a photo with words does not hide those words.
+# The picker of Android 13 and 14 as run 48261823704 logged it: a tile with words, and inside it a
+# card, a frame and the picture. For the newest photo those three are one pixel shorter than the
+# tile. The old rule (drop what lies in a node at least as wide) let tile and picture drop each other.
+def real_tile(left, top, desc, short):
+    bottom = top + 355
+    inner = f"[{left},{top}][{left + 354},{bottom - (1 if short else 0)}]"
+    return n("android.widget.FrameLayout", f"[{left},{top}][{left + 354},{bottom}]", pkg=MEDIA, desc=desc, clickable="true", children=
+             n("androidx.cardview.widget.CardView", inner, pkg=MEDIA, children=
+               n("android.widget.FrameLayout", inner, pkg=MEDIA, children=n("android.widget.ImageView", inner, pkg=MEDIA))))
+
+logged = screen_of(n("android.widget.FrameLayout", "[0,0][1080,2400]", pkg=MEDIA, children=
+    n("androidx.recyclerview.widget.RecyclerView", "[0,1262][1080,2337]", pkg=MEDIA, children=
+      n("android.widget.TextView", "[0,1262][1080,1409]", pkg=MEDIA, text="Recent") +
+      real_tile(0, 1409, "Photo taken on Jun 20, 2026, 12:00:00 PM", short=True) +
+      real_tile(362, 1409, "Photo taken on Jun 12, 2026, 12:00:00 PM", short=False) +
+      real_tile(725, 1409, "Photo taken on Jun 11, 2026, 12:00:00 PM", short=False) +
+      real_tile(0, 1772, "Photo taken on Jun 10, 2026, 12:00:00 PM", short=False))))
+cells = smoke.photo_cells(logged, 1080)
+assert [c.desc[15:27] for c in cells] == ["Jun 20, 2026", "Jun 12, 2026", "Jun 11, 2026", "Jun 10, 2026"], [c.desc for c in cells]
+taken = Picker(logged)
+smoke.pick_photo(taken, smoke.PICTURE_LABELS)
+assert taken.taps == [(177, 1586)], taken.taps
+first = Picker(logged)
+smoke.pick_photo(first)
+assert first.taps == [(177, 1586)], first.taps
+
+# A tile without words around its picture with words: the tile is tapped, the words inside it count.
 wrapped = screen_of(n("android.widget.FrameLayout", "[0,1000][1080,2400]", pkg=MEDIA, children=
-    n("android.widget.FrameLayout", "[0,1405][359,1768]", pkg=MEDIA, clickable="true", children=
-      n("android.widget.FrameLayout", "[2,1409][357,1764]", pkg=MEDIA, desc=dated[1], clickable="true"))))
-assert [c.desc for c in smoke.photo_cells(wrapped, 1080)] == [dated[1]], [c.desc for c in smoke.photo_cells(wrapped, 1080)]
-# Small parts without words (a check mark, a profile button) are no photos.
-small = screen_of(n("android.widget.FrameLayout", "[0,1000][1080,2400]", pkg=MEDIA, children=
-    n("android.view.View", "[940,1020][1060,1140]", pkg=MEDIA, clickable="true")))
-assert smoke.photo_cells(small, 1080) == []
+    n("android.widget.ImageView", "[0,1405][359,1768]", pkg=MEDIA, clickable="true", children=
+      n("android.view.View", "[2,1409][357,1764]", pkg=MEDIA, desc=dated[1]))))
+cells = smoke.photo_cells(wrapped, 1080)
+assert [c.box for c in cells] == [(0, 1405, 359, 1768)], [c.box for c in cells]
+inside = Picker(wrapped)
+smoke.pick_photo(inside, smoke.PICTURE_LABELS)
+assert inside.taps == [(179, 1586)], inside.taps
+assert not any("so the first one is taken" in e for e in inside.events), inside.events
 
 # The newer picker writes the day first.
 newer = Picker(grid(NEW, ["Photo, 12 Jun 2026", "Photo, 11 Jun 2026", "Photo, 20 Jun 2026"]))
@@ -1538,11 +1559,6 @@ try:
     assert 15 <= waited <= 20, waited
     assert any("so the first one is taken" in e for e in missing.events), missing.events
     assert any(e.startswith("the picker around its photos: ") and "Jun 12" in e for e in missing.events), missing.events
-
-    # The same with the tile without words: that one is tapped.
-    bare = Picker(bare_first)
-    smoke.pick_photo(bare, smoke.PICTURE_LABELS)
-    assert bare.taps == [(177, 1586)], bare.taps
 finally:
     smoke.time = real_time
 
