@@ -244,6 +244,16 @@ class HomeLayout(columns: Int, rows: Int, dockSlots: Int) {
         return removed
     }
 
+    /**
+     * Removes the icons and shortcuts of an app that was uninstalled for one user, also inside
+     * folders. The same app of another profile stays, and so does a widget: it keeps its place
+     * and shows as unavailable, in case the app comes back. Returns how many items went.
+     */
+    fun removeApp(packageName: String, userSerial: Long): Int = removeWhere { item ->
+        (item is AppItem && item.packageName == packageName && item.userSerial == userSerial) ||
+            (item is ShortcutItem && item.packageName == packageName && item.userSerial == userSerial)
+    }
+
     /** Every app, shortcut, widget and folder, including folder contents. */
     fun allItemsDeep(): List<HomeItem> = items.flatMap { if (it is FolderItem) listOf(it) + it.children else listOf(it) }
 

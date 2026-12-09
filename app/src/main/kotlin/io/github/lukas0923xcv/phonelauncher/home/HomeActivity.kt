@@ -1103,10 +1103,7 @@ class HomeActivity :
     override fun onPackageRemoved(packageName: String, userSerial: Long) {
         if (packageName == app.prefs.iconPack) app.icons.clear()
         // The app was uninstalled, so its icons have nothing left to open.
-        val removed = layout.removeWhere { item ->
-            (item is AppItem && item.packageName == packageName && item.userSerial == userSerial) ||
-                (item is ShortcutItem && item.packageName == packageName && item.userSerial == userSerial)
-        }
+        val removed = layout.removeApp(packageName, userSerial)
         if (removed > 0) {
             layout.trimEmptyPages()
             app.layouts.save()
