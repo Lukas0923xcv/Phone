@@ -18,8 +18,7 @@ class UndoBar(context: Context) : LinearLayout(context) {
 
     private val message = TextView(context)
     private val button = TextView(context)
-    private var onUndo: (() -> Unit)? = null
-    private var onFinal: (() -> Unit)? = null
+    private val pending = PendingUndo()
     private val timeout = Runnable { finish() }
 
     val isShowing: Boolean
@@ -49,9 +48,8 @@ class UndoBar(context: Context) : LinearLayout(context) {
         context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
         button.setBackgroundResource(ripple.resourceId)
         button.setOnClickListener {
-            val undo = onUndo
-            clear()
-            undo?.invoke()
+            hide()
+            pending.undo()
         }
         addView(button, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
     }
@@ -63,8 +61,7 @@ class UndoBar(context: Context) : LinearLayout(context) {
     fun show(text: CharSequence, onUndo: () -> Unit, onFinal: () -> Unit) {
         finish()
         message.text = text
-        this.onUndo = onUndo
-        this.onFinal = onFinal
+        pending.set(onUndo, onFinal)
         visibility = VISIBLE
         alpha = 0f
         animate().alpha(1f).setDuration(150).withEndAction(null).start()
@@ -73,16 +70,13 @@ class UndoBar(context: Context) : LinearLayout(context) {
 
     /** Makes a pending removal final and hides the bar. */
     fun finish() {
-        val final = onFinal
-        clear()
-        final?.invoke()
+        hide()
+        pending.finish()
     }
 
-    private fun clear() {
+    private fun hide() {
         removeCallbacks(timeout)
         animate().cancel()
-        onUndo = null
-        onFinal = null
         visibility = GONE
     }
 
